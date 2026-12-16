@@ -8,11 +8,12 @@
 //   kit.entry('pine_tall').collider                             // { shape: 'cylinder', radius, height }
 //   scene.add(await kit.buildTerrain(mapText));                 // autotiled terrain with biomes (+ buildings)
 //   kit.spawn('bld_wall_window_ground', { biome: 'stone' })      // building pieces take a style palette
+//   scene.add(await kit.buildRooms(roomMapText));               // interiors and dungeons
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { parseTerrain, resolveTerrain, parseBuildings, resolveBuildings } from './lowpoly-kit-terrain.js';
+import { parseTerrain, resolveTerrain, parseBuildings, resolveBuildings, parseRooms, resolveRooms } from './lowpoly-kit-terrain.js';
 
-export { parseTerrain, resolveTerrain, parseBuildings, resolveBuildings };
+export { parseTerrain, resolveTerrain, parseBuildings, resolveBuildings, parseRooms, resolveRooms };
 
 const LIQUID_DEFAULT = { alpha: 0.72, roughness: 0.15, emissive: 0 };
 
@@ -136,6 +137,18 @@ export async function loadKit(base = './', { fetchGlb } = {}) {
       }));
       await Promise.all(resolveBuildings(bgrid, grid, catalog).map(async p => {
         const o = await kit.spawn(p.id, { shadows, biome: p.style });
+        o.position.set(...p.pos); o.rotation.y = p.rot * Math.PI / 2;
+        o.userData.piece = p;
+        group.add(o);
+      }));
+      return group;
+    },
+
+    /** Interior / dungeon from a room map. ceilings: also place ceiling tiles (off for top-down views). */
+    async buildRooms(text, { shadows = true, ceilings = false } = {}) {
+      const group = new THREE.Group();
+      await Promise.all(resolveRooms(parseRooms(text), catalog).filter(p => ceilings || !p.id.endsWith('_ceiling')).map(async p => {
+        const o = await kit.spawn(p.id, { shadows, biome: p.theme });
         o.position.set(...p.pos); o.rotation.y = p.rot * Math.PI / 2;
         o.userData.piece = p;
         group.add(o);

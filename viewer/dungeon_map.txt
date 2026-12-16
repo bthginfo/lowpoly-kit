@@ -1,0 +1,17 @@
+theme crypt
+room v cave
+room s sewer
+room t temple
+---
+# # # # # # # # # # # # # # # # # #
+# c< c c c c c v v v v v # # # # # #
+# c c c c c c v v v v v # # # # # #
+# c c c c c C v v v v v v # # # # #
+# c c c c c c v v v v v v # # # # #
+# c c C c c c # v v V # # # # # # #
+# s s s s s s s s t t t t t t t # #
+# s s s s s s s S t t t t t t t t #
+# s~ s~ s~ s~ s~ s~ s~ s t t t t! t! t t t #
+# s s s s s s s s t t t t t t t t #
+# s s s s s s s s # t t t t t t t> #
+# # # # # # # # # # # # # # # # # #

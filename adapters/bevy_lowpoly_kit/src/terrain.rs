@@ -3,7 +3,7 @@
 //! Map text: one row per line, cells separated by spaces, each cell = level digit + kind:
 //! `.` ground, `=` path, `~` water, `b` water with bridge, `^` ramp, `/` ramp with path,
 //! optionally followed by a biome letter (default `m`, meadow), e.g. `0.d`, `1=f`, `0~o`.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde::Deserialize;
 
@@ -466,6 +466,125 @@ pub fn resolve_buildings(
         let lvl = if k == 0 { "ground" } else { "upper" };
         out.push(PiecePlacement { id: format!("bld_{fam}_pillar_{lvl}{top}"),
             pos: [vx as f32 * ts / 2.0, y0 + k as f32 * sh, vz as f32 * ts / 2.0], rot: 0, style: style.clone() });
+    }
+    out
+}
+
+// ------------------------------------------------------------------- rooms
+
+/// One room cell: room letter (lower case), door cell, feature char ('>' '<' '~' '!' or ' ').
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RoomCell {
+    pub room: char,
+    pub door: bool,
+    pub feature: char,
+}
+
+/// Parsed room map: default theme, per-room themes, grid (None = solid).
+#[derive(Debug, Clone)]
+pub struct RoomMap {
+    pub default_theme: String,
+    pub themes: HashMap<char, String>,
+    pub grid: Vec<Vec<Option<RoomCell>>>,
+}
+
+const ROOM_FEATURES: [char; 4] = ['>', '<', '~', '!'];
+const FLOOR_VARIANT: [&str; 10] = ["a", "a", "a", "b", "a", "c", "a", "b", "a", "a"];
+
+/// Parses an interior / dungeon map: `theme <name>`, `room <letter> <name>`, `---`, grid.
+pub fn parse_rooms(text: &str) -> RoomMap {
+    let (head, body) = match text.find("---") { Some(k) => (&text[..k], &text[k + 3..]), None => ("", text) };
+    let mut default_theme = "crypt".to_string();
+    let mut themes = HashMap::new();
+    for ln in head.lines() {
+        let w: Vec<&str> = ln.split_whitespace().collect();
+        if w.len() == 2 && w[0] == "theme" { default_theme = w[1].to_string(); }
+        if w.len() == 3 && w[0] == "room" { themes.insert(w[1].chars().next().unwrap(), w[2].to_string()); }
+    }
+    let grid = body.lines().filter(|l| !l.trim().is_empty()).map(|l| {
+        l.split_whitespace().map(|t| {
+            let mut cs = t.chars();
+            let c = cs.next().unwrap();
+            if !c.is_ascii_alphabetic() { return None; }
+            let f = cs.next().filter(|f| ROOM_FEATURES.contains(f)).unwrap_or(' ');
+            Some(RoomCell { room: c.to_ascii_lowercase(), door: c.is_ascii_uppercase(), feature: f })
+        }).collect()
+    }).collect();
+    RoomMap { default_theme, themes, grid }
+}
+
+/// Floors (with stairs, water channels, traps), ceilings, walls (decorated face into the owning
+/// cell) and pillars of a room map. `style` of each placement is the room theme.
+pub fn resolve_rooms(map: &RoomMap, terrain: &TerrainInfo) -> Vec<PiecePlacement> {
+    let ts = terrain.conventions.tile_size;
+    let g = &map.grid;
+    let h = g.len() as i32;
+    let cell = |i: i32, j: i32| -> Option<RoomCell> {
+        if j >= 0 && j < h && i >= 0 && (i as usize) < g[j as usize].len() { g[j as usize][i as usize] } else { None }
+    };
+    let theme_of = |c: RoomCell| map.themes.get(&c.room).cloned().unwrap_or_else(|| map.default_theme.clone());
+    let mut doors: HashSet<(i32, i32, char)> = HashSet::new();
+    for j in 0..h {
+        for i in 0..g[j as usize].len() as i32 {
+            let Some(c) = cell(i, j) else { continue };
+            if !c.door { continue; }
+            let mut other: Vec<char> = ORDER.iter().copied().filter(|&d| {
+                let (dx, dz) = dir(d);
+                cell(i + dx, j + dz).is_some_and(|n| n.room != c.room)
+            }).collect();
+            if other.is_empty() {
+                other = ORDER.iter().copied().filter(|&d| { let (dx, dz) = dir(d); cell(i + dx, j + dz).is_none() }).take(1).collect();
+            }
+            for d in other {
+                let (dx, dz) = dir(d);
+                doors.insert((i, j, d));
+                doors.insert((i + dx, j + dz, opp(d)));
+            }
+        }
+    }
+    let rot_of = |d: char| -> u8 { match d { 'N' => 0, 'W' => 1, 'S' => 2, _ => 3 } };
+    let mut out = Vec::new();
+    let mut pillars: std::collections::BTreeMap<(i32, i32), String> = std::collections::BTreeMap::new();
+    for j in 0..h {
+        for i in 0..g[j as usize].len() as i32 {
+            let Some(c) = cell(i, j) else { continue };
+            let th = theme_of(c);
+            let (cx, cz) = (i as f32 * ts, j as f32 * ts);
+            let (fid, rot) = match c.feature {
+                '>' | '<' => {
+                    let solid = ORDER.iter().copied().find(|&d| { let (dx, dz) = dir(d); cell(i + dx, j + dz).is_none() });
+                    let f = if c.feature == '>' { "stairs_down" } else { "stairs_up" };
+                    (format!("room_{th}_{f}"), solid.map(rot_of).unwrap_or(0))
+                }
+                '~' => {
+                    let along = cell(i, j - 1).is_some_and(|n| n.feature == '~') || cell(i, j + 1).is_some_and(|n| n.feature == '~');
+                    (format!("room_{th}_floor_water"), if along { 0 } else { 1 })
+                }
+                '!' => (format!("room_{th}_floor_trap"), 0),
+                _ => (format!("room_{th}_floor_{}", FLOOR_VARIANT[hash4(i, j, 0, 0) as usize]), ((i * 3 + j * 5) % 4) as u8),
+            };
+            out.push(PiecePlacement { id: fid, pos: [cx, 0.0, cz], rot, style: th.clone() });
+            out.push(PiecePlacement { id: format!("room_{th}_ceiling"), pos: [cx, 0.0, cz], rot: 0, style: th.clone() });
+            for (si, &d) in ORDER.iter().enumerate() {
+                let (dx, dz) = dir(d);
+                if let Some(n) = cell(i + dx, j + dz) {
+                    if n.room == c.room || n.room < c.room { continue; }
+                }
+                let kind = if doors.contains(&(i, j, d)) { "door" } else {
+                    let hh = hash4(i, j, si as i32, 1);
+                    if hh < 6 { "plain" } else if hh < 8 { "deco1" } else { "deco2" }
+                };
+                out.push(PiecePlacement { id: format!("room_{th}_wall_{kind}"),
+                    pos: [cx + dx as f32 * ts / 2.0, 0.0, cz + dz as f32 * ts / 2.0], rot: rot_of(d), style: th.clone() });
+                let (tx, tz) = (-dz, dx);
+                for sg in [-1, 1] {
+                    pillars.entry((2 * i + dx + sg * tx, 2 * j + dz + sg * tz)).or_insert_with(|| th.clone());
+                }
+            }
+        }
+    }
+    for ((vx, vz), th) in pillars {
+        out.push(PiecePlacement { id: format!("room_{th}_pillar"), pos: [vx as f32 * ts / 2.0, 0.0, vz as f32 * ts / 2.0], rot: 0, style: th });
     }
     out
 }

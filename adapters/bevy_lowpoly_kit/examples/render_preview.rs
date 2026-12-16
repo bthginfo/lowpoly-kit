@@ -1,7 +1,7 @@
 //! Renders every catalog asset with Bevy (no window needed) and saves a PNG.
 //!
 //! cargo run --release --example render_preview -- ../../dist preview.png [colorway] [map.txt]
-//! With a map file it renders the autotiled terrain instead of the asset grid.
+//! With a map file it renders the autotiled terrain (or a room map) instead of the asset grid.
 use std::time::Duration;
 
 use bevy::app::ScheduleRunnerPlugin;
@@ -88,7 +88,9 @@ fn run(
     let Some(kit) = kit else { return };
     let Some(catalog) = catalogs.get(&kit.catalog) else { return };
     if !shot.spawned && shot.map.is_some() {
-        for b in catalog.terrain_bundles(shot.map.as_deref().unwrap()) {
+        let m = shot.map.as_deref().unwrap();
+        let bundles = if m.trim_start().starts_with("theme") { catalog.room_bundles(m, false) } else { catalog.terrain_bundles(m) };
+        for b in bundles {
             commands.spawn(b);
         }
         shot.spawned = true;

@@ -203,6 +203,48 @@ Teile eines Hauses sind erlaubt: Das niedrigere Dach läuft gegen die höhere Wa
 Auflöser: Python `resolve_buildings`, JavaScript `resolveBuildings` (in
 `buildTerrain` eingebaut), Rust `resolve_buildings` (in `terrain_bundles` eingebaut).
 
+## Räume: Innenräume und Dungeons
+
+Eigenes Kartenformat auf demselben 2-m-Raster (`viewer/interior_map.txt`, `viewer/dungeon_map.txt`):
+
+```
+theme cozy              # Standardthema
+room d hall             # Raum d bekommt ein anderes Thema
+---
+# # # # # #
+# a< a A d #            # Buchstabe = Raum, Großbuchstabe = Türzelle
+# a a a d~ #            # Zusatz: > Treppe runter, < Treppe hoch, ~ Wasserrinne, ! Falle
+# # # # # #             # # = massiv
+```
+
+Der Auflöser setzt Böden (drei Varianten), Decken, Wände auf jeder Raumgrenze, Türen,
+Treppen und Pfeiler. Wände schauen mit der verzierten Seite in den Raum, gewählt wird nach
+festem Muster schlicht, Deko 1 oder Deko 2. Eine Türzelle bekommt Türen zu allen
+Nachbarräumen. Grenzt sie an keinen anderen Raum, wird sie zum Ausgang. Python, JavaScript
+(`kit.buildRooms`) und Rust (`room_bundles`) liefern dasselbe Ergebnis, die CI prüft das.
+
+| Thema | Wände (schlicht / Deko 1 / Deko 2 / Tür) |
+|---|---|
+| `cozy` Stube | Holzvertäfelung und Putz / Fenster mit Vorhängen / Regal mit Krügen und Kräutern / Brettertür |
+| `hall` Burghalle | Quader / Fackel / Banner mit Wappen / Bogentür mit Beschlägen |
+| `riad` Orient | Zellige-Fliesen und Stuck / Nische mit Laterne / Maschrabiyya-Fenster / offener Spitzbogen mit Vorhang |
+| `washitsu` Japan | Putzfelder mit Pfosten / Shoji-Fenster / Tokonoma mit Rolle und Ikebana / bemalte Fusuma |
+| `loft` Moderne | Wand mit Sockelleiste / großes Fenster mit Jalousie / Wandregale und Bild / Zimmertür |
+| `crypt` Gruft | Quader mit Rissen, Moos, Spinnweben / Grabnischen mit Schädeln / Fackel und Ketten / Eisengitter |
+| `cave` Höhle | Felsbrocken, Tropfsteine / leuchtende Kristalle / Leuchtpilze / Grubenstempel mit Laterne |
+| `sewer` Kanal | Backstein, Schleim / Abflussrohr mit Rinnsal / Leiter und Lampe / Gittertür |
+| `temple` Tempelgrab | Sandstein mit Glyphen und Fries / Statuennische / Pfeillöcher (Falle) / halb offene Steinplatte |
+
+**Möbel** (`kit: furniture`): Bett, Doppelbett, Tisch mit Gedeck, Stuhl, Hocker, Schrank,
+Bücherregal, Vorratsregal, Truhe (zu/offen mit Gold), Kamin mit Feuer, Küchenbank, Tresen,
+Teppiche, Kronleuchter, Kerzenständer, Rüstung, Topfpflanze, Schreibpult, Badezuber, dazu
+Chabudai mit Kissen, Futon, Paravent, orientalische Sitzecke, Wasserpfeife, Sofa,
+Couchtisch, Stehlampe, Kühlschrank.
+
+**Dungeon** (`kit: dungeon`): Sarkophag, Sarg (zu/offen), Knochenhaufen, Schädel,
+Spinnennetz, Käfig, Goldhaufen, Altar, Feuerschale, Hebel, Statue, Leuchtpilze,
+Stalagmiten, Kristalle, Ratte, Schleimpfütze, Kistenstapel.
+
 ## Jahreszeiten
 
 Die Colorways `summer`, `autumn`, `winter` färben die Palette um. Zusätzlich hat jedes Modell

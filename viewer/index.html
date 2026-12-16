@@ -40,6 +40,8 @@
   <div class="chips" id="modes">
     <button data-mode="terrain" class="on">Gelände</button>
     <button data-mode="towns">Städte</button>
+    <button data-mode="interior">Innen</button>
+    <button data-mode="dungeon">Dungeon</button>
     <button data-mode="grid">Katalog</button>
     <button data-mode="scene">Lager</button>
   </div>
@@ -49,7 +51,7 @@
 
 <script type="module">
 import * as THREE from 'three';
-import { loadKit, parseTerrain, parseBuildings } from './lowpoly-kit-three.js';
+import { loadKit, parseTerrain, parseBuildings, parseRooms } from './lowpoly-kit-three.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
 const shot = new URLSearchParams(location.search);
@@ -69,7 +71,7 @@ const camera = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 0.1, 30
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true; controls.maxPolarAngle = Math.PI * 0.48;
 
-scene.add(new THREE.HemisphereLight('#f2f6ff', '#8a9a6a', 1.3));
+const hemi = new THREE.HemisphereLight('#f2f6ff', '#8a9a6a', 1.3); scene.add(hemi);
 const sun = new THREE.DirectionalLight('#fff3dd', 2.4);
 sun.position.set(12, 20, 9); sun.castShadow = true;
 sun.shadow.mapSize.set(4096, 4096);
@@ -110,6 +112,10 @@ function styleFor(a) {
   if (fam && famStyle[fam]) return famStyle[fam];
   const prof = (a.id.match(/^roof_([a-z]+)_\d/) || [])[1];
   if (prof) return Object.entries(catalog.styles).find(([, v]) => v.roof === prof)?.[0];
+  const room = (a.id.match(/^room_([a-z]+)_/) || [])[1];
+  if (room) return room;
+  if (a.kit === 'furniture') return 'cozy';
+  if (a.kit === 'dungeon') return 'crypt';
   if (a.kit === 'building' || a.kit === 'village' || a.kit === 'debris') return 'timber';
   return undefined;
 }
@@ -224,10 +230,68 @@ const TOWN_DECOR = [ // landmarks: footprint centre = cell + (dx, dz); rotation 
 ];
 const TOWN_CHIMNEYS = [[0, 12], [2, 12], [4, 12], [15, 1], [3, 15], [6, 15]];
 
+// interiors and dungeons: [id, cell i, cell j, dx, dz, quarter turns (front +Z), theme, y]
+const INTERIOR_DECOR = [
+  // tavern (Stube)
+  ['bar_counter', 4, 1, 0, -0.25, 0], ['table', 2, 2, 0.3, 0.4, 0], ['chair', 2, 2, 0.0, -0.25, 0], ['chair', 2, 2, 0.6, 1.0, 2],
+  ['chair', 2, 2, -0.65, 0.4, 1], ['table', 4, 3, 0, 0, 1], ['chair', 4, 3, -0.6, 0, 1], ['chair', 4, 3, 0.6, 0.1, 3],
+  ['rug_long', 3, 2, 0, 0.5, 1], ['fireplace', 1, 3, -0.6, 0.6, 1], ['barrel_a', 5, 2, 0.4, 0, 0], ['crate_small', 5, 3, 0.5, 0.3, 0],
+  ['chandelier', 3, 2, 0, 0.5, 0, null, 3], ['stool', 3, 1, 0.3, 0.6, 0], ['stool', 5, 1, -0.4, 0.6, 0], ['candelabra', 1, 1, 0.5, 0.5, 0],
+  // kitchen and bedroom
+  ['kitchen_counter', 6, 1, 0.6, -0.55, 0], ['shelf_jars', 7, 2, 0.6, 0, 3], ['barrel_a', 6, 2, -0.3, 0.4, 0],
+  ['bed', 7, 3, 0.25, 0.25, 0], ['chest', 7, 4, 0.25, 0.65, 0], ['wardrobe', 6, 3, -0.55, 0.3, 1], ['rug_round', 6, 4, 0.2, 0, 0],
+  // castle hall
+  ['table', 10, 2, 0.5, 0.5, 1], ['chair', 10, 2, 0.5, -0.6, 0], ['chair', 10, 2, -0.2, 0.5, 1], ['chair', 11, 2, 0.2, 0.5, 3],
+  ['armor_stand', 9, 1, -0.3, -0.3, 0], ['armor_stand', 12, 1, 0.3, -0.3, 0], ['rug_long', 10, 3, 0.5, 0, 0],
+  ['candelabra', 9, 4, -0.3, 0.3, 0], ['candelabra', 12, 4, 0.3, 0.3, 0], ['chest_open', 12, 3, 0.4, 0, 3], ['bookshelf', 9, 3, -0.55, 0, 1],
+  // riad
+  ['majlis', 1, 6, 0.3, 0.3, 0], ['rug_round', 1, 8, 0.4, 0, 0], ['potted_plant', 3, 6, 0.4, -0.4, 0], ['potted_plant', 3, 9, 0.4, 0.4, 0],
+  ['hookah', 1, 8, 0.3, 0.2, 0],
+  // washitsu
+  ['chabudai', 6, 7, 0, 0.4, 0], ['futon', 5, 8, -0.1, 0.6, 0], ['folding_screen', 7, 9, 0.1, 0.3, 2],
+  // loft
+  ['sofa', 10, 8, 0.4, 0.2, 2], ['coffee_table', 10, 7, 0.4, 0.4, 0], ['floor_lamp', 9, 8, -0.4, 0.5, 0], ['potted_plant', 9, 6, -0.4, -0.4, 0],
+  ['desk', 11, 9, 0.3, 0.4, 2], ['chair', 11, 9, 0.3, -0.25, 2], ['fridge', 12, 9, 0.4, 0.4, 3], ['bookshelf', 12, 8, 0.6, -0.1, 3],
+  ['bathtub', 12, 6, 0, 0.3, 0], ['rug_long', 10, 8, 0.4, -0.3, 1],
+];
+const DUNGEON_DECOR = [
+  // crypt
+  ['sarcophagus', 3, 2, 0, 0.2, 0], ['sarcophagus', 5, 2, 0, 0.2, 0], ['coffin_open', 2, 4, 0, 0, 1], ['coffin', 4, 4, 0.3, 0.3, 1],
+  ['bone_pile', 6, 4, 0, 0, 0], ['candelabra', 4, 1, 0, -0.3, 0], ['cobweb', 1, 1, -0.8, -0.8, 0, null, 3], ['cobweb', 6, 5, 0.8, 0.8, 2, null, 3],
+  ['skull', 1, 3, 0, 0.3, 1], ['rat', 2, 5, 0.3, 0.2, 2],
+  // cave
+  ['stalagmites', 8, 1, 0, 0, 0], ['glow_mushrooms', 11, 1, 0, 0, 0], ['crystal_cluster', 12, 3, 0.3, 0.2, 0], ['crate_stack', 8, 4, 0, 0, 1],
+  ['gold_pile', 10, 2, 0, 0, 0], ['stalagmites', 11, 4, 0.2, 0.2, 1], ['glow_mushrooms', 8, 3, -0.2, 0, 0], ['skull', 9, 2, 0.4, 0.5, 0],
+  // sewer
+  ['rat', 3, 7, 0.2, 0, 1], ['rat', 6, 9, 0, 0.3, 3], ['slime_puddle', 4, 10, 0, 0, 0], ['barrel_a', 1, 10, 0, 0, 0], ['crate_stack', 7, 10, 0, 0, 0],
+  ['bone_pile', 2, 6, 0.3, 0.1, 0],
+  // temple
+  ['gargoyle', 10, 6, 0, -0.2, 0], ['gargoyle', 15, 6, 0, -0.2, 0], ['altar', 14, 10, 0, 0, 0], ['brazier', 12, 10, 0, 0.2, 0], ['brazier', 15, 9, 0, 0, 0],
+  ['chest_open', 14, 7, 0, 0, 0], ['gold_pile', 16, 8, 0, 0, 0], ['cage', 10, 9, 0, 0, 0], ['skull', 12, 9, 0.3, 0, 0], ['bone_pile', 13, 9, 0, 0, 0],
+];
+async function buildRoomWorld(url, decor) {
+  const text = await (await fetch(url)).text();
+  const world = await kit.buildRooms(text);
+  const [def, themes, grid] = parseRooms(text);
+  await Promise.all(decor.map(async ([id, i, j, dx, dz, r, st, y]) => {
+    if (!assetById[id]) return;
+    const c = grid[j] && grid[j][i];
+    const o = await kit.spawn(id, { biome: st || (c ? (themes[c[0]] ?? def) : def) });
+    o.position.set(i * TS + dx, y || 0, j * TS + dz); o.rotation.y = r * Math.PI / 2;
+    world.add(o);
+  }));
+  const W = Math.max(...grid.map(r => r.length)), H = grid.length;
+  world.position.sub(new THREE.Vector3((W - 1) * TS / 2, 0, (H - 1) * TS / 2));
+  world.userData.size = Math.max(W, H) * TS;
+  return world;
+}
+
 const worlds = {};
 async function getWorld(name) {
   if (!worlds[name]) {
-    worlds[name] = name === 'towns' ? await buildWorld('towns_map.txt', TOWN_DECOR, TOWN_CHIMNEYS)
+    worlds[name] = name === 'interior' ? await buildRoomWorld(shot.get('rooms') || 'interior_map.txt', shot.has('rooms') ? [] : INTERIOR_DECOR)
+      : name === 'dungeon' ? await buildRoomWorld(shot.get('rooms') || 'dungeon_map.txt', shot.has('rooms') ? [] : DUNGEON_DECOR)
+      : name === 'towns' ? await buildWorld('towns_map.txt', TOWN_DECOR, TOWN_CHIMNEYS)
       : await buildWorld(shot.get('map') || 'demo_map.txt', shot.has('map') ? [] : DECOR, shot.has('map') ? [] : CHIMNEYS);
     scene.add(worlds[name]);
   }
@@ -240,6 +304,7 @@ const GROUPS = [
   ['Wände', a => /^bld_/.test(a.id)], ['Dächer', a => /^(roof|dormer)/.test(a.id)],
   ['Mauern', a => a.kit === 'fort'], ['Wahrzeichen', a => a.kit === 'landmark'],
   ['Dorf', a => ['village', 'camp', 'debris'].includes(a.kit) || (a.kit === 'building' && !/^(bld_|roof|dormer)/.test(a.id))],
+  ['Räume', a => a.kit === 'room' && !a.id.endsWith('_ceiling')], ['Möbel', a => a.kit === 'furniture'], ['Dungeon', a => a.kit === 'dungeon'],
 ];
 const shown = new THREE.Group(); scene.add(shown);
 const spawned = new Map();
@@ -297,17 +362,21 @@ async function setMode(m) {
   let span;
   for (const w of Object.values(worlds)) w.visible = false;
   shown.visible = false;
-  if (mode === 'terrain' || mode === 'towns') {
+  const indoor = mode === 'interior' || mode === 'dungeon';
+  hemi.intensity = mode === 'dungeon' ? 0.55 : 1.3; sun.intensity = mode === 'dungeon' ? 1.2 : 2.4;
+  scene.background.set(mode === 'dungeon' ? '#1f2226' : '#dfe7f0'); scene.fog.color.copy(scene.background);
+  if (mode === 'terrain' || mode === 'towns' || indoor) {
     const w = await getWorld(mode);
     if (mode !== m) return;
     w.visible = true; span = w.userData.size;
-    camera.position.set(span * 0.45, span * 0.68, span * 0.9); controls.target.set(0, 0, span * 0.02);
+    if (indoor) { camera.position.set(span * 0.15, span * 0.85, span * 0.6); controls.target.set(0, 0, span * 0.05); }
+    else { camera.position.set(span * 0.45, span * 0.68, span * 0.9); controls.target.set(0, 0, span * 0.02); }
   } else {
     span = mode === 'scene' ? await layoutScene() : await layoutGrid();
     if (mode !== m) return;
     shown.visible = true;
   }
-  ground.visible = mode !== 'terrain' && mode !== 'towns';
+  ground.visible = mode !== 'terrain' && mode !== 'towns' && !indoor;
   const half = Math.max(14, span * 0.75);
   Object.assign(sun.shadow.camera, { left: -half, right: half, top: half, bottom: -half, far: half * 4 });
   sun.position.set(half * 0.75, half * 1.2, half * 0.5); sun.shadow.camera.updateProjectionMatrix();

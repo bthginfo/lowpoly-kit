@@ -146,6 +146,52 @@ STYLES = {
         "wall": "#c9ae68", "wall_dark": "#a88f50", "trim": "#7a5a32", "trim_dark": "#5a4024",
         "roof": "#b8964f", "roof_dark": "#987a3c", "door": "#a88f50", "plinth": "#7a6a52",
         "accent": "#c8502a", "accent_dark": "#a03f22", "cloth": "#2f8a8f", "paper": "#e6d6a8"}},
+    # --- room themes (interiors and dungeons; kind "room", no roof). Floors use roof/roof_dark.
+    "cozy": {"letter": "h", "name": "Stube", "family": "cozy", "roof": "none", "kind": "room", "region": "Mitteleuropa",
+             "epoch": "Mittelalter", "colors": {
+        "wall": "#efe2c4", "wall_dark": "#dccca8", "trim": "#6a4630", "trim_dark": "#4a301f", "roof": "#b07a48",
+        "roof_dark": "#93633a", "door": "#7a4f30", "plinth": "#8f8a80", "accent": "#3f6f4a", "accent_dark": "#2f5338",
+        "cloth": "#b84a4a", "paper": "#f3ead6"}},
+    "hall": {"letter": "e", "name": "Burghalle", "family": "hall", "roof": "none", "kind": "room", "region": "Mitteleuropa",
+             "epoch": "Mittelalter", "colors": {
+        "wall": "#a09a90", "wall_dark": "#858077", "trim": "#76716a", "trim_dark": "#57534d", "roof": "#8d877d",
+        "roof_dark": "#75706a", "door": "#5a3e2a", "plinth": "#6a665f", "accent": "#8a2f2a", "accent_dark": "#6a221e",
+        "cloth": "#8a2f2a"}},
+    "riad": {"letter": "i", "name": "Riad", "family": "riad", "roof": "none", "kind": "room", "region": "Orient",
+             "epoch": "Mittelalter", "colors": {
+        "wall": "#f0e4cc", "wall_dark": "#e0cfae", "trim": "#8a5a34", "trim_dark": "#6a4426", "roof": "#e9dcc0",
+        "roof_dark": "#c9b48e", "door": "#3f6f8a", "plinth": "#c9ad7c", "accent": "#2f9aa8", "accent_dark": "#1f6f8f",
+        "cloth": "#b8403a", "paper": "#f3ead6"}},
+    "washitsu": {"letter": "q", "name": "Washitsu", "family": "washitsu", "roof": "none", "kind": "room", "region": "Ostasien",
+                 "epoch": "Edo", "colors": {
+        "wall": "#e9e0cc", "wall_dark": "#d6c9ae", "trim": "#5a4232", "trim_dark": "#3f2d22", "roof": "#bdb873",
+        "roof_dark": "#a39e5c", "door": "#efe6d0", "plinth": "#8a8478", "accent": "#2f3f6a", "accent_dark": "#1f2a4a",
+        "cloth": "#2f3f6a", "paper": "#f6efdc"}},
+    "loft": {"letter": "m", "name": "Loft", "family": "loft", "roof": "none", "kind": "room", "region": "überall",
+             "epoch": "Moderne", "colors": {
+        "wall": "#eeece6", "wall_dark": "#d9d6ce", "trim": "#3b3f45", "trim_dark": "#2a2d31", "roof": "#c49a6a",
+        "roof_dark": "#a87f52", "door": "#f5f3ee", "plinth": "#5a5d62", "glass": "#7fa3bb", "accent": "#e08a3a",
+        "accent_dark": "#b86a2a", "cloth": "#3f6f8f"}},
+    "crypt": {"letter": "d", "name": "Gruft", "family": "crypt", "roof": "none", "kind": "room", "region": "Dungeon",
+              "epoch": "zeitlos", "colors": {
+        "wall": "#6f6b66", "wall_dark": "#57534f", "trim": "#85807a", "trim_dark": "#3e3b37", "roof": "#5f5b56",
+        "roof_dark": "#4a4743", "door": "#4a3424", "plinth": "#4f4b47", "accent": "#4f6f4a", "accent_dark": "#3a523a",
+        "cloth": "#5a2a2a", "water": "#3f5a5f"}},
+    "cave": {"letter": "v", "name": "Höhle", "family": "cave", "roof": "none", "kind": "room", "region": "Dungeon",
+             "epoch": "zeitlos", "colors": {
+        "wall": "#7a6a5a", "wall_dark": "#5f5244", "trim": "#8c7c6a", "trim_dark": "#4a3f34", "roof": "#6f6152",
+        "roof_dark": "#574b3f", "door": "#6a4a2a", "plinth": "#5a4e42", "accent": "#4fb0c0", "accent_dark": "#2f7f90",
+        "cloth": "#6a4a2a", "water": "#2f6f7f"}},
+    "sewer": {"letter": "z", "name": "Kanalisation", "family": "sewer", "roof": "none", "kind": "room", "region": "Dungeon",
+              "epoch": "Gründerzeit", "colors": {
+        "wall": "#7f5e48", "wall_dark": "#5f463a", "trim": "#8f8a80", "trim_dark": "#4f4b45", "roof": "#6a5a4c",
+        "roof_dark": "#4f4339", "door": "#4a4f4a", "plinth": "#5a564e", "accent": "#6f8a3a", "accent_dark": "#4f6a2a",
+        "cloth": "#4a4f4a", "water": "#5f7a4a"}},
+    "temple": {"letter": "f", "name": "Tempelgrab", "family": "temple", "roof": "none", "kind": "room", "region": "Dungeon",
+               "epoch": "Antike", "colors": {
+        "wall": "#c9a46a", "wall_dark": "#ad8a55", "trim": "#d9b87a", "trim_dark": "#7f6238", "roof": "#b89660",
+        "roof_dark": "#9a7a4a", "door": "#8f7040", "plinth": "#a8884f", "accent": "#2f5f9a", "accent_dark": "#1f3f6a",
+        "cloth": "#a8322d", "water": "#3f8a8f"}},
 }
 
 # Liquid material per biome (the "water" material of water tiles).

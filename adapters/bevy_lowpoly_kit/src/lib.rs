@@ -19,7 +19,7 @@ use serde::Deserialize;
 
 pub mod terrain;
 pub use terrain::{
-    parse_buildings, parse_map, resolve, resolve_buildings, BiomeInfo, BuildingInfo, LiquidInfo, PiecePlacement,
+    parse_buildings, parse_map, parse_rooms, resolve, resolve_buildings, resolve_rooms, RoomCell, RoomMap, BiomeInfo, BuildingInfo, LiquidInfo, PiecePlacement,
     StyleInfo, TerrainInfo, TilePlacement,
 };
 
@@ -133,6 +133,16 @@ impl KitCatalog {
             }
         }
         out
+    }
+
+    /// Spawnable pieces of an interior / dungeon map (see `parse_rooms`). `ceilings`: include ceiling tiles.
+    pub fn room_bundles(&self, map: &str, ceilings: bool) -> Vec<(KitAsset, Transform)> {
+        let info = self.terrain.as_ref().expect("catalog has no terrain conventions");
+        let rot = |r: u8| Quat::from_rotation_y(r as f32 * std::f32::consts::FRAC_PI_2);
+        resolve_rooms(&parse_rooms(map), info).into_iter()
+            .filter(|p| ceilings || !p.id.ends_with("_ceiling"))
+            .map(|p| (KitAsset::new(p.id).biome(p.style), Transform::from_translation(Vec3::from(p.pos)).with_rotation(rot(p.rot))))
+            .collect()
     }
 }
 

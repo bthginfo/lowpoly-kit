@@ -236,3 +236,79 @@ export function resolveBuildings(bgrid, tgrid, catalog) {
   }
   return out;
 }
+
+// ------------------------------------------------------------------- rooms
+// Room maps (interiors, dungeons): header lines 'theme <name>' / 'room <letter> <name>', then
+// '---' and a grid: '#' solid, a room letter (upper case = door cell) + optional feature
+// ('>' stairs down, '<' stairs up, '~' water channel, '!' trap).
+const ROOM_FEATURES = { '>': 'stairs_down', '<': 'stairs_up', '~': 'floor_water', '!': 'floor_trap' };
+const FLOOR_VARIANT = ['a', 'a', 'a', 'b', 'a', 'c', 'a', 'b', 'a', 'a'];
+const isAlpha = c => /[a-zA-Z]/.test(c);
+
+export function parseRooms(text) {
+  const k = text.indexOf('---');
+  const head = k < 0 ? '' : text.slice(0, k), body = k < 0 ? text : text.slice(k + 3);
+  let def = 'crypt'; const themes = {};
+  for (const ln of head.split('\n')) {
+    const w = ln.trim().split(/\s+/);
+    if (w.length === 2 && w[0] === 'theme') def = w[1];
+    else if (w.length === 3 && w[0] === 'room') themes[w[1]] = w[2];
+  }
+  const grid = body.replace(/^\n+|\n+$/g, '').split('\n').filter(l => l.trim()).map(l => l.trim().split(/\s+/).map(t => {
+    const c = t[0];
+    if (!isAlpha(c)) return null;
+    return [c.toLowerCase(), c !== c.toLowerCase(), t.length > 1 && ROOM_FEATURES[t[1]] ? t[1] : ''];
+  }));
+  return [def, themes, grid];
+}
+
+export function resolveRooms([def, themes, grid], catalog) {
+  const TS = catalog.terrain.conventions.tile_size, H = grid.length;
+  const cell = (i, j) => (j >= 0 && j < H && i >= 0 && i < grid[j].length) ? grid[j][i] : null;
+  const themeOf = c => themes[c[0]] ?? def;
+  const doors = new Set(), key = (i, j, d) => `${i},${j},${d}`;
+  for (let j = 0; j < H; j++) for (let i = 0; i < grid[j].length; i++) {
+    const c = cell(i, j);
+    if (!c || !c[1]) continue;
+    let other = ORDER.filter(d => { const n = cell(i + DIRS[d][0], j + DIRS[d][1]); return n && n[0] !== c[0]; });
+    if (!other.length) other = ORDER.filter(d => !cell(i + DIRS[d][0], j + DIRS[d][1])).slice(0, 1);
+    for (const d of other) { doors.add(key(i, j, d)); doors.add(key(i + DIRS[d][0], j + DIRS[d][1], OPP[d])); }
+  }
+  const out = [], pillars = new Map();
+  for (let j = 0; j < H; j++) for (let i = 0; i < grid[j].length; i++) {
+    const c = cell(i, j);
+    if (!c) continue;
+    const th = themeOf(c), cx = i * TS, cz = j * TS, feat = ROOM_FEATURES[c[2]];
+    let rot = 0, fid;
+    if (feat === 'stairs_down' || feat === 'stairs_up') {
+      const solid = ORDER.filter(d => !cell(i + DIRS[d][0], j + DIRS[d][1]));
+      rot = solid.length ? EDGE_ROT[solid[0]] : 0; fid = `room_${th}_${feat}`;
+    } else if (feat === 'floor_water') {
+      const n = cell(i, j - 1), s = cell(i, j + 1);
+      rot = ((n && n[2] === '~') || (s && s[2] === '~')) ? 0 : 1; fid = `room_${th}_floor_water`;
+    } else if (feat === 'floor_trap') fid = `room_${th}_floor_trap`;
+    else { fid = `room_${th}_floor_${FLOOR_VARIANT[hash4(i, j, 0, 0)]}`; rot = (i * 3 + j * 5) % 4; }
+    out.push({ id: fid, pos: [cx, 0, cz], rot, theme: th });
+    out.push({ id: `room_${th}_ceiling`, pos: [cx, 0, cz], rot: 0, theme: th });
+    ORDER.forEach((d, si) => {
+      const [dx, dz] = DIRS[d], n = cell(i + dx, j + dz);
+      if (n && n[0] === c[0]) return;
+      if (n && n[0] < c[0]) return;
+      let kind;
+      if (doors.has(key(i, j, d))) kind = 'door';
+      else { const h = hash4(i, j, si, 1); kind = h < 6 ? 'plain' : h < 8 ? 'deco1' : 'deco2'; }
+      out.push({ id: `room_${th}_wall_${kind}`, pos: [cx + dx * TS / 2, 0, cz + dz * TS / 2], rot: EDGE_ROT[d], theme: th });
+      const [tx, tz] = [-dz, dx];
+      for (const sg of [-1, 1]) {
+        const pk = `${2 * i + dx + sg * tx},${2 * j + dz + sg * tz}`;
+        if (!pillars.has(pk)) pillars.set(pk, th);
+      }
+    });
+  }
+  const keys = [...pillars.keys()].map(k => k.split(',').map(Number)).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  for (const [vx, vz] of keys) {
+    const th = pillars.get(`${vx},${vz}`);
+    out.push({ id: `room_${th}_pillar`, pos: [vx * TS / 2, 0, vz * TS / 2], rot: 0, theme: th });
+  }
+  return out;
+}

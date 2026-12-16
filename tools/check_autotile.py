@@ -10,7 +10,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
-from terrain_map import resolve, parse, random_map, parse_buildings, resolve_buildings, random_buildings   # noqa: E402
+from terrain_map import resolve, parse, random_map, parse_buildings, resolve_buildings, random_buildings, parse_rooms, resolve_rooms, random_rooms   # noqa: E402
 
 root = pathlib.Path(__file__).parent.parent
 dist = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "dist")
@@ -23,14 +23,24 @@ for _ in range(60):
     g = random_map(rng)
     maps.append("\n".join(" ".join(f"{l}{k}{b}" for l, k, b in row) for row in g) + "\n---\n" + random_buildings(rng, g))
 
+for name in ("interior_map.txt", "dungeon_map.txt"):
+    if (root / "viewer" / name).exists():
+        maps.append((root / "viewer" / name).read_text())
+for _ in range(40):
+    maps.append(random_rooms(rng))
+
 bad = 0
 with tempfile.TemporaryDirectory() as tmp:
     for n, text in enumerate(maps):
         f = pathlib.Path(tmp) / f"m{n}.txt"; f.write_text(text)
-        py = [[list(p["cell"]), p["id"], p["rot"], p["biome"], p.get("fringe"), p.get("prop")]
-              for p in resolve(parse(text), catalog)]
-        py += [["B", p["id"], [round(v * 1000) / 1000 for v in p["pos"]], p["rot"], p["style"]]
-               for p in resolve_buildings(parse_buildings(text), parse(text), catalog)]
+        if text.lstrip().startswith("theme"):
+            py = [["R", p["id"], [round(v * 1000) / 1000 for v in p["pos"]], p["rot"], p["theme"]]
+                  for p in resolve_rooms(parse_rooms(text), catalog)]
+        else:
+            py = [[list(p["cell"]), p["id"], p["rot"], p["biome"], p.get("fringe"), p.get("prop")]
+                  for p in resolve(parse(text), catalog)]
+            py += [["B", p["id"], [round(v * 1000) / 1000 for v in p["pos"]], p["rot"], p["style"]]
+                   for p in resolve_buildings(parse_buildings(text), parse(text), catalog)]
         runs = {"js": ["node", str(root / "tools" / "resolve_js.mjs"), str(dist / "catalog.json"), str(f)]}
         if rust:
             runs["rust"] = [rust, str(dist / "catalog.json"), str(f)]

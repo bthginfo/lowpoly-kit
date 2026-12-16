@@ -1,0 +1,18 @@
+theme cozy
+room d hall
+room e riad
+room f washitsu
+room g loft
+room h loft
+---
+# # # # # # # # # # # # # #
+# a< a a a A b b # d d d d #
+# a a a a a b b # d d d d #
+# a a a a a c c # d d d d #
+# a a A a A c c # d D d d #
+# # # # # # # # # # # # # #
+# e e e # f f f # g g g h #
+# e e~ e # f f f # g g G h #
+# e e~ e # f f f # g g g g #
+# e E e # f F f # g G g g #
+# # # # # # # # # # # # # #

@@ -10,9 +10,9 @@ from lpk import palette, gltf, season             # noqa: E402
 from lpk.geo import Mesh                          # noqa: E402
 from lpk.recipe import REGISTRY                   # noqa: E402
 import recipes.nature, recipes.props, recipes.terrain, recipes.terrain_props, recipes.biome_props  # noqa: E402,F401
-import recipes.buildings, recipes.building_props, recipes.landmarks  # noqa: E402,F401
+import recipes.buildings, recipes.building_props, recipes.landmarks, recipes.rooms, recipes.furniture  # noqa: E402,F401
 
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 OUT = pathlib.Path(__file__).parent / "dist"
 
 
@@ -31,7 +31,7 @@ def main():
     def seasonal(r, var, parts):
         """Snow caps (winter) and fallen leaves (autumn) as extra primitives."""
         aid = r["id"]
-        if r["kit"] == "terrain" or aid.startswith("bld_floor") or "snowy" in aid or aid in ("igloo", "ice_crystals"):
+        if r["kit"] in ("terrain", "room", "furniture", "dungeon") or aid.startswith("bld_floor") or "snowy" in aid or aid in ("igloo", "ice_crystals"):
             return []
         base = [m for m, k in parts if k == "palette"]
         tiled = aid.startswith("roof_") or r["kit"] == "fort"
@@ -87,12 +87,13 @@ def main():
                    for b, v in palette.BIOMES.items()},
         "default_biome": "meadow",
         "styles": {k: {"letter": v["letter"], "name": v["name"], "family": v["family"], "roof": v["roof"],
-                       "region": v["region"], "epoch": v["epoch"],
+                       "region": v["region"], "epoch": v["epoch"], "kind": v.get("kind", "building"),
                        "palettes": {cw: f"palettes/{cw}_{k}.png" for cw in palette.COLORWAYS},
                        "emissive": {cw: f"palettes/{cw}_{k}_emissive.png" for cw in palette.COLORWAYS}}
                    for k, v in palette.STYLES.items()},
         "building": {"conventions": recipes.buildings.BUILDING, "roof": recipes.buildings.ROOF,
                      "fort": recipes.buildings.FORT},
+        "rooms": recipes.rooms.ROOMS,
         "assets": items,
     }
     (OUT / "catalog.json").write_text(json.dumps(catalog, indent=2))
@@ -102,6 +103,8 @@ def main():
     shutil.copy(root / "adapters" / "three" / "lowpoly-kit-terrain.js", OUT / "lowpoly-kit-terrain.js")
     shutil.copy(root / "viewer" / "demo_map.txt", OUT / "demo_map.txt")
     shutil.copy(root / "viewer" / "towns_map.txt", OUT / "towns_map.txt")
+    for n in ("interior_map.txt", "dungeon_map.txt"):
+        shutil.copy(root / "viewer" / n, OUT / n)
     print(f"{len(items)} models, {sum(i['triangles'] for i in items)} triangles total")
     for i in items:
         print(f"  {i['id']:22} {i['triangles']:5} tris")
