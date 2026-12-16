@@ -628,38 +628,125 @@ def round_hut(rng):
 @asset("stilt_hut", "landmark", ["landmark", "tropics", "hut", "water"], [{"seed": 1143, "suffix": ""}], name="Pfahlhütte")
 def stilt_hut(rng):
     parts, det = [], []
-    for x in (-1.4, 0, 1.4):
-        for z in (-1.4, 0, 1.4):
-            parts.append(pole(x, -1.0, z, x, 1.6, z, 0.09, C.TRIM, 6))
-    parts.append(slab(-1.7, 1.7, 1.5, 1.65, -1.7, 2.6, C.WALL_DARK))                      # deck
-    for k in range(18):
-        x = -1.65 + k * 0.194
-        parts.append(slab(x, x + 0.17, 1.65, 1.69, -1.7, 2.6, C.WALL if k % 2 else C.WALL_DARK))
-    for xx in np.arange(-1.35, 1.4, 0.09):                                                # bamboo walls
-        for z in (-1.35, 1.35):
-            parts.append(cylinder(0.042, 0.042, 2.1, 5, C.WALL).move(xx, 1.69, z))
-    for zz in np.arange(-1.35, 1.4, 0.09):
-        for x in (-1.35, 1.35):
-            if x > 0 and -0.4 < zz < 0.4:
+    FL = 1.6                                                                  # deck height
+    # stilts with a dark water line and cross bracing
+    for x in (-1.45, 0, 1.45):
+        for z in (-1.45, 0, 1.45, 2.55):
+            if z == 2.55 and x == 0:
                 continue
-            parts.append(cylinder(0.042, 0.042, 2.1, 5, C.WALL).move(x, 1.69, zz))
-    parts.append(slab(-0.45, 0.45, 1.69, 3.5, 1.3, 1.4, C.TRIM_DARK))                    # door opening (front)
-    parts = [p for p in parts if not (len(p.v) and abs(p.v[:, 2].mean() - 1.35) < 0.01 and abs(p.v[:, 0].mean()) < 0.42)] + \
-        [slab(-0.45, 0.45, 1.69, 3.5, 1.3, 1.34, C.TRIM_DARK)]
-    body, d = _curved_roof(1.75, 1.0, 3.8, "thatch")
+            parts.append(pole(x + rng.uniform(-0.03, 0.03), -1.2, z, x, FL - 0.1, z + rng.uniform(-0.03, 0.03), 0.085, C.TRIM, 6))
+            parts.append(cylinder(0.095, 0.095, 0.25, 6, C.SOIL_DARK).move(x, -0.2, z))
+            for q in range(3):                                                # barnacles
+                a_ = rng.uniform(0, 2 * math.pi)
+                parts.append(icosphere(0.025, 0, C.STONE_LIGHT).move(x + math.cos(a_) * 0.09, -0.25 + q * 0.07, z + math.sin(a_) * 0.09))
+    for z in (-1.45, 1.45):
+        parts.append(pole(-1.45, -0.1, z, 1.45, 1.2, z, 0.04, C.TRIM_DARK, 5))
+        parts.append(pole(-1.45, 1.2, z, 1.45, -0.1, z, 0.04, C.TRIM_DARK, 5))
+    for x in (-1.45, 1.45):
+        parts.append(pole(x, 1.35, -1.6, x, 1.35, 2.7, 0.07, C.TRIM, 6))         # deck beams
+    for z in (-1.45, 0, 1.45, 2.55):
+        parts.append(pole(-1.6, 1.42, z, 1.6, 1.42, z, 0.06, C.TRIM, 6))
+    # deck planks with gaps, a little uneven
+    k = 0
+    for x in np.arange(-1.7, 1.7, 0.17):
+        if k == 14:                                                             # one plank missing
+            k += 1; continue
+        dy = rng.uniform(-0.012, 0.012)
+        col = (C.WALL, C.WALL_DARK, C.WOOD_LIGHT)[int(rng.integers(3))]
+        parts.append(slab(x + 0.01, x + 0.16, FL - 0.05 + dy, FL + dy, -1.7, 2.7 + rng.uniform(-0.05, 0.05), col))
+        k += 1
+    # bamboo walls with nodes, two lashed rails, windows with rolled mats
+    def wall_run(axis, fixed, lo, hi, openings):
+        out = []
+        for u in np.arange(lo + 0.045, hi, 0.092):
+            cut = [o for o in openings if o[0] - 0.04 < u < o[1] + 0.04]
+            spans = [(FL, 3.75)]
+            for o in cut:
+                spans = [(a, min(b, o[2])) for a, b in spans] + [(o[3], 3.75)] if o[3] < 3.7 else [(a, min(b, o[2])) for a, b in spans]
+            for ya, yb in spans:
+                if yb - ya < 0.05:
+                    continue
+                col = (C.WALL, C.WALL, C.WOOD_LIGHT, C.WALL_DARK)[int(rng.integers(4))]
+                x, z = (u, fixed) if axis == "x" else (fixed, u)
+                out.append(cylinder(0.044, 0.044, yb - ya, 6, col, phase=rng.uniform(0, 1)).move(x, ya, z))
+                yy = ya + rng.uniform(0.2, 0.5)
+                while yy < yb - 0.1:
+                    out.append(cylinder(0.05, 0.05, 0.03, 6, C.WALL_DARK).move(x, yy, z))
+                    yy += rng.uniform(0.45, 0.7)
+        for yy in (FL + 0.45, 3.35):
+            p0 = (lo, yy, fixed) if axis == "x" else (fixed, yy, lo)
+            p1 = (hi, yy, fixed) if axis == "x" else (fixed, yy, hi)
+            outward = 0.06 * np.sign(fixed)
+            q0 = list(p0); q1 = list(p1)
+            if axis == "x":
+                q0[2] += outward; q1[2] += outward
+            else:
+                q0[0] += outward; q1[0] += outward
+            out.append(pole(*q0, *q1, 0.04, C.TRIM, 6))
+            for u in np.arange(lo + 0.2, hi, 0.45):
+                x, z = (u, fixed + outward) if axis == "x" else (fixed + outward, u)
+                out.append(cylinder(0.052, 0.052, 0.05, 6, C.CREAM).move(x, yy - 0.025, z))
+        return out
+    win = (-0.45, 0.45, FL + 0.85, FL + 1.65)
+    parts += wall_run("x", -1.3, -1.3, 1.3, [win])
+    parts += wall_run("x", 1.3, -1.3, 1.3, [(-0.45, 0.45, FL, FL + 2.0)])      # front with door
+    parts += wall_run("z", -1.3, -1.3, 1.3, [win])
+    parts += wall_run("z", 1.3, -1.3, 1.3, [win])
+    parts.append(slab(-1.28, 1.28, FL, 3.75, -1.28, 1.28, C.TRIM_DARK))       # dark interior
+    for (axis, fixed) in (("x", -1.3), ("z", -1.3), ("z", 1.3)):              # windows: frame + rolled mat
+        sgn = np.sign(fixed)
+        def P(u, y, d=0.0):
+            return (u, y, fixed + sgn * d) if axis == "x" else (fixed + sgn * d, y, u)
+        parts.append(pole(*P(-0.55, win[3] + 0.05, 0.08), *P(0.55, win[3] + 0.05, 0.08), 0.035, C.TRIM, 5))
+        parts.append(pole(*P(-0.55, win[2] - 0.03, 0.08), *P(0.55, win[2] - 0.03, 0.08), 0.035, C.TRIM, 5))
+        parts.append(pole(*P(-0.47, win[3] - 0.08, 0.11), *P(0.47, win[3] - 0.08, 0.11), 0.06, C.PAPER, 7))
+        for u in (-0.3, 0.3):
+            parts.append(pole(*P(u, win[3] + 0.03, 0.12), *P(u, win[3] - 0.15, 0.12), 0.012, C.CREAM, 4))
+    # door: curtain tied to one side, lantern, threshold
+    parts.append(slab(1.32, 1.36, FL + 0.2, FL + 2.0, -0.45, -0.15, C.CLOTH))
+    parts.append(slab(1.33, 1.37, FL + 1.0, FL + 1.05, -0.47, -0.13, C.CREAM))
+    parts += [p.move(0, 0, 0) for p in paper_lantern(1.5, FL + 2.15, 0.6, 0.1, 0.24)]
+    parts.append(slab(1.3, 1.55, FL + 2.1, FL + 2.15, 0.58, 0.62, C.TRIM_DARK))
+    # roof: thatch with crossed ridge sticks
+    body, d = _curved_roof(1.6, 1.0, 3.75, "thatch")
     parts.append(body); det.append(d)
-    for x in (-1.6, 1.6):                                                                 # railing on the front deck
-        parts.append(pole(x, 1.69, 1.5, x, 2.5, 1.5, 0.04, C.TRIM, 5))
-        parts.append(pole(x, 1.69, 2.55, x, 2.5, 2.55, 0.04, C.TRIM, 5))
-        parts.append(pole(x, 2.45, 1.5, x, 2.45, 2.55, 0.035, C.WALL, 5))
-    parts.append(pole(-1.6, 2.45, 2.55, 1.6, 2.45, 2.55, 0.035, C.WALL, 5))
-    for k in range(6):                                                                    # ladder down
-        parts.append(pole(-0.4, 1.45 - k * 0.3, 2.65 + k * 0.08, 0.4, 1.45 - k * 0.3, 2.65 + k * 0.08, 0.03, C.TRIM, 5))
     for sx in (-1, 1):
-        parts.append(pole(sx * 0.4, 1.6, 2.6, sx * 0.4, -1.0, 3.1, 0.035, C.TRIM_DARK, 5))
-    parts.append(lathe([(0.0, 0), (0.25, 0.05), (0.3, 0.2), (0.0, 0.2)], 8, C.WALL_DARK).move(1.0, 1.69, 2.1))   # basket
-    for q in range(3):
-        parts.append(icosphere(0.07, 0, (C.FLOWER_YELLOW, C.ACCENT, C.LEAF_LIGHT)[q]).move(0.95 + q * 0.06, 1.9, 2.1))
+        parts.append(pole(sx * 0.2, 3.75 + 2.05, -0.15, -sx * 0.25, 3.75 + 2.6, 0.15, 0.035, C.TRIM_DARK, 5))
+    # railing on the front deck with a drying net and fish
+    for z in (-1.6, 2.6):
+        for x in (1.62,):
+            pass
+    for x in (-1.6, 1.6):
+        parts.append(pole(x, FL, 2.62, x, FL + 0.95, 2.62, 0.04, C.TRIM, 5))
+    for x in np.arange(-1.6, 1.61, 0.8):
+        parts.append(pole(x, FL, 2.62, x, FL + 0.95, 2.62, 0.035, C.TRIM, 5))
+    parts.append(pole(-1.6, FL + 0.92, 2.62, 1.6, FL + 0.92, 2.62, 0.035, C.WALL, 5))
+    parts.append(pole(-1.6, FL + 0.45, 2.62, -0.2, FL + 0.45, 2.62, 0.03, C.WALL, 5))
+    net = (-1.55, -0.25, FL + 0.2, FL + 0.9, False)
+    parts += [m.move(0, 0, 2.62) for m in lattice(net, 0.02, 0.09, 0.09, C.CREAM, w=0.012, d=0.01, diag=True)]
+    for k, x in enumerate(np.linspace(0.2, 1.4, 5)):                           # fish on a line
+        parts.append(icosphere(0.06, 1, C.STONE_LIGHT).scale(0.5, 1.6, 0.25).move(x, FL + 0.72, 2.66))
+        parts.append(prism([(-0.04, 0), (0.04, 0), (0, 0.06)], -0.005, 0.005, C.STONE).rot("z", 180).move(x, FL + 0.64, 2.66))
+    parts.append(pole(0.1, FL + 0.84, 2.66, 1.5, FL + 0.84, 2.66, 0.006, C.CREAM, 4))
+    # ladder down to the canoe
+    for k in range(6):
+        parts.append(pole(-0.4, FL - 0.25 - k * 0.3, 2.75 + k * 0.08, 0.4, FL - 0.25 - k * 0.3, 2.75 + k * 0.08, 0.03, C.TRIM, 5))
+    for sx in (-1, 1):
+        parts.append(pole(sx * 0.4, FL, 2.7, sx * 0.4, -1.0, 3.2, 0.035, C.TRIM_DARK, 5))
+    hull = lathe([(0.0, -1.3), (0.16, -1.0), (0.26, -0.3), (0.27, 0.3), (0.16, 1.0), (0.0, 1.3)], 8, C.TRIM).scale(1, 1, 0.6)
+    hull = hull.rot("z", 90).move(0, 0.0, 0).scale(1, 1, 1)
+    parts.append(hull.move(0.9, 0.08, 3.35))
+    parts.append(slab(-0.9, 0.9, 0.08, 0.1, -0.13, 0.13, C.TRIM_DARK).move(0.9, 0.0, 3.35))
+    parts.append(pole(0.2, 0.12, 3.2, 1.5, 0.45, 3.5, 0.02, C.WOOD_LIGHT, 4))   # paddle
+    parts.append(pole(-0.4, FL - 0.2, 2.7, 0.3, 0.1, 3.35, 0.008, C.CREAM, 4))  # mooring rope
+    # life on the deck: basket of fruit, pots, coconut shells
+    parts.append(lathe([(0.0, 0), (0.22, 0.03), (0.27, 0.18), (0.0, 0.18)], 8, C.WALL_DARK).move(-1.0, FL, 2.05))
+    for q in range(4):
+        parts.append(icosphere(0.065, 0, (C.FLOWER_YELLOW, C.ACCENT, C.LEAF_LIGHT, C.RED)[q]).move(-1.05 + q * 0.05, FL + 0.2, 2.02 + (q % 2) * 0.06))
+    for x in (0.95, 1.25):
+        parts.append(lathe([(0.1, 0), (0.13, 0.22), (0.0, 0.22)], 7, C.ROOF_DARK).move(x, FL, 1.75))
+        parts.append(icosphere(0.16, 1, C.LEAF).scale(1, 1.2, 1).move(x, FL + 0.38, 1.75))
+    parts.append(icosphere(0.08, 1, C.SOIL).scale(1, 0.6, 1).move(-0.3, FL + 0.03, 2.3))
     return _lm(parts, [2, 2], "tropic", det, {"shape": "mesh"})
 
 

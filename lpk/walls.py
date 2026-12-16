@@ -163,6 +163,85 @@ def stone_row(x0, x1, y0, y1, z_face, rng, colors, depth=(0.03, 0.07), lmin=0.25
     return parts
 
 
+# ------------------------------------------------------------- weathering
+def _free_spot(openings, w, h, y0, y1, rng, tries=8, margin=0.08):
+    for _ in range(tries):
+        x = rng.uniform(X0 + 0.05, X1 - w - 0.05); y = rng.uniform(y0 + 0.05, max(y0 + 0.06, y1 - h - 0.05))
+        if not any(o[0] - margin < x + w and x < o[1] + margin and o[2] - margin < y + h and y < opening_top(o) + margin
+                   for o in openings):
+            return x, y
+    return None
+
+
+def flaked_plaster(openings, y0, y1, zf, rng, brick=C.ROOF_DARK, back=C.WALL_DARK):
+    """Patch where the render has fallen off and the brickwork shows (irregular outline)."""
+    w, h = rng.uniform(0.3, 0.48), rng.uniform(0.24, 0.38)
+    spot = _free_spot(openings, w, h, y0, y1, rng)
+    if not spot:
+        return []
+    x, y = spot
+    parts = [slab(x, x + w, y, y + h, zf - 0.004, zf, back)]
+    for _ in range(3):                                           # ragged edge
+        ex = rng.uniform(x - 0.04, x + w - 0.08); ey = rng.uniform(y - 0.04, y + h - 0.06)
+        parts.append(slab(ex, ex + rng.uniform(0.08, 0.14), ey, ey + rng.uniform(0.05, 0.1), zf - 0.004, zf, back))
+    bh, row = 0.075, 0
+    yy = y + 0.02
+    while yy + bh < y + h - 0.01:
+        xx = x + 0.02 - (0.07 if row % 2 else 0)
+        while xx < x + w - 0.04:
+            a, b = max(xx, x + 0.02), min(xx + 0.13, x + w - 0.02)
+            if b - a > 0.04 and rng.random() < 0.85:
+                parts.append(slab(a + 0.006, b - 0.006, yy + 0.006, yy + bh - 0.006, zf - 0.014, zf - 0.003, brick))
+            xx += 0.14
+        yy += bh; row += 1
+    return parts
+
+
+def cracks(openings, y0, y1, zf, rng, color=C.WALL_DARK, n=1):
+    parts = []
+    for _ in range(n):
+        spot = _free_spot(openings, 0.25, 0.45, y0, y1, rng)
+        if not spot:
+            continue
+        x, y = spot
+        pts = [(x, y + 0.45)]
+        for k in range(4):
+            px, py = pts[-1]
+            pts.append((px + rng.uniform(-0.06, 0.09), py - rng.uniform(0.08, 0.14)))
+        for (ax, ay), (bx, by) in zip(pts[:-1], pts[1:]):
+            parts.append(beam(ax, ay, bx, by, 0.014, 0.006, zf - 0.003, color))
+        bx, by = pts[2]
+        parts.append(beam(bx, by, bx + rng.choice([-1, 1]) * 0.08, by - 0.06, 0.01, 0.006, zf - 0.003, color))
+    return parts
+
+
+def stains(openings, zf, color=C.WALL_DARK):
+    """Rain streaks below window sills."""
+    parts = []
+    for o in openings:
+        if o[2] > 0.3:
+            for xx in (o[0] + 0.05, (o[0] + o[1]) / 2 - 0.02, o[1] - 0.09):
+                parts.append(slab(xx, xx + 0.04, o[2] - 0.38, o[2] - 0.08, zf - 0.003, zf, color))
+    return parts
+
+
+def moss(x0, x1, y, zf, rng, n=4, colors=(C.CLIFF_MOSS, C.LEAF_DARK, C.CLIFF_MOSS)):
+    """Little moss and grass tufts along a plinth's top edge and its foot."""
+    parts = []
+    if x1 - x0 < 0.16:
+        return parts
+    for _ in range(n):
+        x = rng.uniform(x0 + 0.05, x1 - 0.05)
+        r = rng.uniform(0.04, 0.08)
+        parts.append(icosphere(r, 0, colors[int(rng.integers(len(colors)))]).scale(1.4, 0.5, 0.8).move(x, y, zf - 0.01))
+    for _ in range(n):
+        x = rng.uniform(x0 + 0.05, x1 - 0.05)
+        for q in range(3):
+            parts.append(box(0.012, rng.uniform(0.08, 0.15), 0.012, C.GRASS).rot("z", rng.uniform(-25, 25))
+                         .move(x + q * 0.025, 0, zf - 0.05 - rng.uniform(0, 0.08)))
+    return parts
+
+
 # ------------------------------------------------------------ shared extras
 def glass_window(o, z=0.0, mullions=True, recess=0.0):
     x0, x1, y0, y1, arched = o
@@ -322,6 +401,8 @@ def _body(family, openings, y0, y1, rng):
     face = OUT
     if family == "timber":
         parts += panel(openings, y0, y1, C.WALL)
+        if rng.random() < 0.55:
+            parts += flaked_plaster(openings, y0, y1, face, rng, brick=C.ROOF_DARK)
         # a few plaster patches where it flaked off
         for _ in range(int(rng.integers(1, 3))):
             px = rng.uniform(X0 + 0.15, X1 - 0.35); py = rng.uniform(y0 + 0.3, y1 - 0.4)
@@ -406,6 +487,10 @@ def _body(family, openings, y0, y1, rng):
                 parts.append(slab(x0 - 0.12, x1 + 0.12, oy0 - 0.08, oy0, OUT - 0.12, WALL_T / 2, C.TRIM))
     else:   # plaster
         parts += panel(openings, y0, y1, C.WALL, z0=OUT - 0.02)
+        if rng.random() < 0.6:
+            parts += flaked_plaster(openings, y0, y1, OUT - 0.02, rng, brick=C.ROOF_DARK)
+        parts += cracks(openings, y0, y1, OUT - 0.02, rng, n=int(rng.integers(0, 2)))
+        parts += stains(openings, OUT - 0.02)
         for _ in range(int(rng.integers(1, 3))):                          # soft colour washes
             px = rng.uniform(X0 + 0.1, X1 - 0.4); py = rng.uniform(y0 + 0.2, y1 - 0.5)
             if not any(o[0] - 0.1 < px + 0.3 and px < o[1] + 0.1 and o[2] - 0.1 < py + 0.3 and py < opening_top(o) + 0.1
@@ -504,6 +589,11 @@ def wall(family, kind, ground, seed=0):
     if family == "plaster" and ground:
         base_top = 0.45
     parts = _base_and_top(family, ground, openings, rng)
+    if ground:
+        door_like = [o for o in openings if o[2] <= 0.01]
+        for a, b in free_spans(door_like):
+            parts += moss(a, b, PLINTH_H if family in ("timber", "log", "masonry") else 0.45, OUT - (0.06 if family == "masonry" else 0.03),
+                          rng, n=max(1, int((b - a) * 3)))
     body_openings = [(o[0], o[1], max(o[2], base_top), o[3], o[4]) for o in openings]
     parts += _body(family, body_openings, base_top, STOREY - BEAM_H, rng)
     parts += _fill_openings(family, kind, openings, ground, rng)

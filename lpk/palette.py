@@ -58,7 +58,7 @@ COLORWAYS = {
         "ground": "#eef3f7", "ground_dark": "#dde6ee", "dirt": "#c9c3b8", "dirt_dark": "#b3aa9c",
         "sand": "#e9eef2", "sand_wet": "#b9b6a6", "water": "#5f95b0", "reed": "#b8ad86",
         "cliff_moss": "#dfe8ee", "flower_yellow": "#e9eef2", "flower_white": "#f4f7fb",
-        "flower_purple": "#e9eef2", "roof": "#eef2f6", "roof_dark": "#d6dee6",
+        "flower_purple": "#e9eef2",
     },
 }
 
@@ -253,8 +253,6 @@ def colors(colorway="summer", biome=None):
     if biome in STYLES:
         base.update(COLORWAYS[colorway])
         base.update(STYLES[biome]["colors"])
-        if colorway == "winter":        # snow lies on every roof
-            base.update({k: COLORWAYS["winter"][k] for k in ("roof", "roof_dark")})
         return base
     b = BIOMES.get(biome) if biome else None
     if b is None or b["seasonal"]:

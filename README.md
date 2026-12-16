@@ -203,6 +203,26 @@ Teile eines Hauses sind erlaubt: Das niedrigere Dach läuft gegen die höhere Wa
 Auflöser: Python `resolve_buildings`, JavaScript `resolveBuildings` (in
 `buildTerrain` eingebaut), Rust `resolve_buildings` (in `terrain_bundles` eingebaut).
 
+## Jahreszeiten
+
+Die Colorways `summer`, `autumn`, `winter` färben die Palette um. Zusätzlich hat jedes Modell
+(außer Geländekacheln) zwei Overlay-Materialien, die der Generator aus seiner Geometrie ableitet:
+
+| Material | sichtbar | Inhalt |
+|---|---|---|
+| `season_snow` | Winter | Schneehaube auf allen nach oben zeigenden Flächen: Dächer, Simse, Zinnen, Requisiten. Weich, leicht hügelig, mit überhängendem Rand. Auf Dachkacheln läuft der Schnee über die Zellgrenzen ohne Naht. |
+| `season_leaves` | Herbst | Herabgefallene Blätter auf Dächern, Mauern, Wahrzeichen und Requisiten |
+
+Welche Colorways ein Overlay zeigen, steht in `catalog.json → palette.seasonal`. Der
+three.js-Adapter schaltet `material.visible` um, der Bevy-Adapter maskiert das Material aus.
+
+## Details
+
+Dächer bestehen aus einzelnen Ziegeln (Biberschwanz), Mönch-Nonne-Ziegeln (Ostasien) oder
+Strohbündeln mit ausgefranster Traufe. Die Ziegel sind an festen Weltpositionen geschnitten
+und reihenweise versetzt, deshalb läuft das Muster über Kachelgrenzen weiter. Putzwände haben
+Abplatzer mit Ziegeln darunter, Risse und Regenschlieren, Sockel haben Moos und Grasbüschel.
+
 ## Konventionen
 
 - Y-up, 1 Einheit = 1 m, Ursprung = Mitte der Grundfläche (steht auf y = 0)

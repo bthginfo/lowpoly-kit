@@ -246,10 +246,11 @@ def chebyshev_to_footprint(mask8, x, z):
 # Roof profiles: height above the eaves line as a function of the field d (metres from the
 # outside, capped at CAP_D) plus an optional corner flare (East Asian upturned corners).
 PROFILES = {
-    "hip": {"h": lambda d: SLOPE * d, "thick": THICK, "lip": 0.04, "back": 0.15, "ridge_r": 0.07, "flare": 0.0},
-    "curved": {"h": lambda d: 0.45 * d + (0.2055 * d * d if d >= 0 else 2.5 * d * d), "thick": 0.12, "lip": 0.055,
-               "back": 0.12, "ridge_r": 0.1, "flare": 3.0},
-    "thatch": {"h": lambda d: 1.15 * d, "thick": 0.3, "lip": 0.1, "back": 0.26, "ridge_r": 0.13, "flare": 0.0},
+    "hip": {"h": lambda d: SLOPE * d, "thick": THICK, "lip": 0.045, "back": 0.32, "ridge_r": 0.07, "flare": 0.0, "style": "tile"},
+    "curved": {"h": lambda d: 0.45 * d + (0.2055 * d * d if d >= 0 else 2.5 * d * d), "thick": 0.12, "lip": 0.05,
+               "back": 0.3, "ridge_r": 0.1, "flare": 3.0, "style": "round"},
+    "thatch": {"h": lambda d: 1.15 * d, "thick": 0.2, "lip": 0.1, "back": 0.2, "ridge_r": 0.11, "flare": 0.0, "style": "straw",
+               "row_div": 2},
 }
 
 
@@ -282,11 +283,13 @@ def roof_tile(mask8, profile="hip"):
         active = actives[a]
         if active.is_empty:
             continue
-        for k in range(-3, int(CAP_D / (ROW / SLOPE)) + 2):
-            ln = _plane_level_line(a, k * ROW / SLOPE, big).intersection(active)
+        rdiv = PR.get("row_div", 1)
+        step = ROW / SLOPE / rdiv
+        for k in range(0, int((CAP_D + OVER) / step) + 1):          # first row sits on the eave line
+            ln = _plane_level_line(a, -OVER + 0.002 + k * step, big).intersection(active)
             if not ln.is_empty:
                 lines.append(ln)
-                rows.append((a, ln))
+                rows.append((a, ln, k))
         cap_ln = _plane_level_line(a, CAP_D, big)
         lines.append(cap_ln)
         ridges.append(cap_ln.intersection(active.buffer(1e-4)).intersection(region))
@@ -360,8 +363,26 @@ def roof_tile(mask8, profile="hip"):
             if nrm[0] * out_x + nrm[2] * out_z < 0:
                 t = (t[0], t[2], t[1])
             F.append(t); Cc.append(C.TRIM if profile == "hip" else C.ROOF_DARK)
+        if profile == "thatch":                         # ragged straw fringe hanging over the fascia
+            L = np.linalg.norm(b - a)
+            out = np.array([out_x, 0, out_z]); out = out / (np.linalg.norm(out) + 1e-12)
+            n_sp = max(1, int(L / 0.07))
+            for q in range(n_sp):
+                t0, t1 = q / n_sp, (q + 1) / n_sp
+                p0, p1 = a + (b - a) * t0, a + (b - a) * t1
+                pm = (p0 + p1) / 2
+                drop = THK + 0.05 + 0.12 * _hash01((round(pm[0], 2), round(pm[2], 2)))
+                tip = pm - np.array([0, drop, 0]) + out * 0.04
+                kk = len(V)
+                V += [tuple(p0 + out * 0.02), tuple(p1 + out * 0.02), tuple(tip)]
+                tri = (kk, kk + 1, kk + 2)
+                P = [np.array(V[q2]) for q2 in tri]
+                nrm = np.cross(P[1] - P[0], P[2] - P[0])
+                if nrm[0] * out[0] + nrm[2] * out[2] < 0:
+                    tri = (tri[0], tri[2], tri[1])
+                F.append(tri); Cc.append(C.ROOF if q % 3 else C.ROOF_DARK)
     fascia = Mesh(V, F, Cc)
-    detail = _shingles(rows, H, PR["lip"], PR["back"]) + _ridge_beams(ridges, H, PR["ridge_r"])
+    detail = _shingles(rows, H, PR["lip"], PR["back"], PR["style"]) + _ridge_beams(ridges, H, PR["ridge_r"])
     return {"top": top, "rest": under + fascia, "detail": detail}
 
 
@@ -391,34 +412,68 @@ def _lines(geom):
     return out
 
 
-def _shingles(rows, H, lip=0.04, back=0.15):
-    """Small wedge along every tile row: vertical lip facing downhill + slope back to the roof."""
+def _shingles(rows, H, lip=0.04, back=0.15, style="tile"):
+    """One small plate per roof tile / straw bundle along every row line.
+    style: tile (beaver-tail, slightly pointed), round (East Asian), straw (ragged bundles).
+    Tiles are cut at fixed world positions (L divides the 2 m cell), staggered per row, so
+    neighbouring roof tiles continue the same pattern."""
+    L = {"tile": 0.25, "round": 0.2, "straw": 0.125}[style]
+    gap = {"tile": 0.014, "round": 0.02, "straw": 0.0}[style]
     V, F, Cc = [], [], []
-    for a, geom in rows:
+
+    def add_tri(a, b, c, col, want=None):
+        P = [np.array(a), np.array(b), np.array(c)]
+        nrm = np.cross(P[1] - P[0], P[2] - P[0])
+        if np.linalg.norm(nrm) < 1e-10:
+            return
+        if (want is None and nrm[1] < 0) or (want is not None and nrm[0] * want[0] + nrm[2] * want[1] < 0):
+            P = [P[0], P[2], P[1]]
+        k = len(V); V.extend(tuple(p) for p in P); F.append((k, k + 1, k + 2)); Cc.append(col)
+
+    for a, geom, k_row in rows:
         nx, nz = SIDE_VEC[a]
+        along = 2 if nx else 0                          # coordinate that runs along the row
         for ln in _lines(geom):
-            pts = densify(list(ln.coords), 0.5)
-            base = len(V)
-            for x, z in pts:
-                h = H(x, z)
-                ux, uz = x - nx * back, z - nz * back           # uphill point
-                V += [(x, h, z), (x, h + lip, z), (ux, H(ux, uz) + 0.002, uz)]
-            for k in range(len(pts) - 1):
-                A0, B0, C0 = base + 3 * k, base + 3 * k + 1, base + 3 * k + 2
-                A1, B1, C1 = A0 + 3, B0 + 3, C0 + 3
-                for tri, col in (((A0, A1, B1), C.ROOF_DARK), ((A0, B1, B0), C.ROOF_DARK),
-                                 ((B0, B1, C1), C.ROOF), ((B0, C1, C0), C.ROOF)):
-                    P = [np.array(V[q]) for q in tri]
-                    nrm = np.cross(P[1] - P[0], P[2] - P[0])
-                    if np.linalg.norm(nrm) < 1e-10:
-                        continue
-                    want = (nx, nz) if col == C.ROOF_DARK else None
-                    if want is not None and nrm[0] * nx + nrm[2] * nz < 0:
-                        tri = (tri[0], tri[2], tri[1])
-                    if want is None and nrm[1] < 0:
-                        tri = (tri[0], tri[2], tri[1])
-                    F.append(tri); Cc.append(col)
+            (x0, z0), (x1, z1) = ln.coords[0], ln.coords[-1]
+            u0, u1 = sorted(((x0, z0)[along // 2], (x1, z1)[along // 2]))
+            off = (L / 2) * (k_row % 2)
+            n0 = math.floor((u0 - off) / L)
+            fixed = (x0 if along == 2 else z0)
+            for n in range(n0, n0 + int((u1 - u0) / L) + 3):
+                ta, tb = max(u0, n * L + off + gap / 2), min(u1, (n + 1) * L + off - gap / 2)
+                if tb - ta < 0.02:
+                    continue
+                def P(u, up=0.0, dh=0.0):
+                    x, z = (fixed, u) if along == 2 else (u, fixed)
+                    x -= nx * up; z -= nz * up
+                    return (x, H(x, z) + dh, z)
+                hsh = _hash01((round(n * L + off, 3), k_row, a))
+                lp = lip * (0.75 + 0.5 * hsh)
+                if style == "straw":
+                    col = (C.ROOF, C.ROOF_DARK, C.ROOF, C.WOOD_LIGHT)[int(hsh * 4) % 4]
+                    tip = 0.03 + 0.07 * _hash01((n, k_row * 7, a))
+                else:
+                    col = C.ROOF if hsh > 0.28 else C.ROOF_DARK
+                    tip = 0.025 if style == "tile" else 0.0
+                tm = (ta + tb) / 2
+                BL, BR = P(ta, 0, lp), P(tb, 0, lp)
+                BM = P(tm, -tip, lp - tip * 0.6)
+                TL, TR = P(ta, back, 0.004), P(tb, back, 0.004)
+                SL, SR, SM = P(ta, 0, 0.0), P(tb, 0, 0.0), P(tm, -tip, -tip * 0.6 - 0.01)
+                add_tri(TL, BL, BM, col); add_tri(TL, BM, TR, col); add_tri(TR, BM, BR, col)
+                dark = C.ROOF_DARK if style != "straw" else (C.ROOF_DARK if col != C.ROOF_DARK else C.TRIM_DARK)
+                for (p, q, sp, sq) in ((BL, BM, SL, SM), (BM, BR, SM, SR)):
+                    add_tri(p, q, sq, dark, want=(nx, nz)); add_tri(p, sq, sp, dark, want=(nx, nz))
+                if style == "round":                    # convex ridge of the round tile
+                    add_tri(P(tm, 0, lp + 0.035), BL, TL, col); add_tri(P(tm, 0, lp + 0.035), TR, BR, col)
     return Mesh(V, F, Cc)
+
+
+def _hash01(key):
+    h = 2166136261
+    for ch in repr(key).encode():
+        h = ((h ^ ch) * 16777619) & 0xFFFFFFFF
+    return (h & 0xFFFFFF) / float(0xFFFFFF)
 
 
 def _ridge_beams(ridges, H, r=0.07):

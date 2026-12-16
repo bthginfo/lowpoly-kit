@@ -54,6 +54,9 @@ pub struct PaletteInfo {
     pub names: Vec<String>,
     pub colorways: HashMap<String, String>,
     pub emissive: HashMap<String, String>,
+    /// Seasonal overlay materials (season_snow, season_leaves) -> colorways that show them.
+    #[serde(default)]
+    pub seasonal: HashMap<String, Vec<String>>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -248,10 +251,12 @@ impl Plugin for LowpolyKitPlugin {
 #[derive(Component)]
 struct KitSpawned;
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
 enum Role {
     Palette,
     Liquid,
+    /// Snow / leaves: visible only in the colorways listed in catalog.palette.seasonal.
+    Season(String),
 }
 
 /// Kit materials: one clone per (glTF material, biome), recolored together.
@@ -303,6 +308,7 @@ fn collect_materials(
         let name = name.map(|n| n.0.as_str()).unwrap_or("palette");
         let (role, biome) = match name {
             "water" => (Role::Liquid, asset.biome.clone()),
+            n if n.starts_with("season_") => (Role::Season(n.to_string()), asset.biome.clone()),
             "palette_fringe" => (Role::Palette, asset.fringe.clone().or_else(|| asset.biome.clone())),
             _ => (Role::Palette, asset.biome.clone()),
         };
@@ -353,6 +359,12 @@ fn apply_colorway(
             mat.base_color_texture = Some(server.load(kit.path(map)));
             if mat.emissive_texture.is_some() {
                 mat.emissive_texture = Some(server.load(kit.path(em)));
+            }
+            if let Role::Season(name) = role {
+                // hidden = fully alpha-masked (also drops out of the shadow pass)
+                let on = catalog.palette.seasonal.get(name).is_some_and(|c| c.contains(cw));
+                mat.base_color = Color::srgba(1.0, 1.0, 1.0, if on { 1.0 } else { 0.0 });
+                mat.alpha_mode = if on { AlphaMode::Opaque } else { AlphaMode::Mask(0.5) };
             }
             if *role == Role::Liquid {
                 let l = info.map(|b| b.liquid).unwrap_or(LiquidInfo { alpha: 0.72, roughness: 0.15, emissive: 0.0 });

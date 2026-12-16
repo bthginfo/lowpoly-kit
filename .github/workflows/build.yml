@@ -74,6 +74,8 @@ jobs:
           workspaces: adapters/bevy_lowpoly_kit
       - name: Headless-Test (lädt alle Modelle, prüft Collider und Colorway-Tausch)
         run: cargo run --example headless_check -- ../../dist
+        env:
+          RUST_MIN_STACK: "16777216"   # big seasonal meshes overflow the default worker stack in debug builds
       - name: Autotiling Python == JavaScript == Rust
         run: |
           cargo build --example resolve_map

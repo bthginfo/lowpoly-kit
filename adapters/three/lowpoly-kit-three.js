@@ -4,7 +4,7 @@
 //   const kit = await loadKit('/lowpoly/');                     // folder with catalog.json
 //   scene.add(await kit.spawn('pine_tall'));                    // Object3D, shadows on
 //   scene.add(await kit.spawn('rock_large', { biome: 'desert' }));  // biome palette per instance
-//   await kit.setColorway('winter');                            // season, recolors everything
+//   await kit.setColorway('winter');                            // season: recolors, shows snow / autumn leaves
 //   kit.entry('pine_tall').collider                             // { shape: 'cylinder', radius, height }
 //   scene.add(await kit.buildTerrain(mapText));                 // autotiled terrain with biomes (+ buildings)
 //   kit.spawn('bld_wall_window_ground', { biome: 'stone' })      // building pieces take a style palette
@@ -54,6 +54,8 @@ export async function loadKit(base = './', { fetchGlb } = {}) {
       const [map, em] = await Promise.all([tex(mapUrl), tex(emUrl)]);
       m.map = map;
       if (m.emissiveMap) m.emissiveMap = em;
+      const seasons = catalog.palette.seasonal?.[m.name];      // season_snow, season_leaves
+      if (seasons) m.visible = seasons.includes(colorway);
       if (liquid) {
         const l = catalog.biomes?.[biome]?.liquid ?? LIQUID_DEFAULT;
         m.opacity = l.alpha; m.transparent = l.alpha < 1; m.depthWrite = l.alpha >= 1;

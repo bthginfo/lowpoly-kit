@@ -6,7 +6,7 @@ import sys
 import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
-from lpk import palette, gltf                     # noqa: E402
+from lpk import palette, gltf, season             # noqa: E402
 from lpk.geo import Mesh                          # noqa: E402
 from lpk.recipe import REGISTRY                   # noqa: E402
 import recipes.nature, recipes.props, recipes.terrain, recipes.terrain_props, recipes.biome_props  # noqa: E402,F401
@@ -27,6 +27,26 @@ def main():
             (OUT / "palettes" / f"{cw}_{b}_emissive.png").write_bytes(palette.png(cw, emissive=True, biome=b))
 
     items = []
+
+    def seasonal(r, var, parts):
+        """Snow caps (winter) and fallen leaves (autumn) as extra primitives."""
+        aid = r["id"]
+        if r["kit"] == "terrain" or aid.startswith("bld_floor") or "snowy" in aid or aid in ("igloo", "ice_crystals"):
+            return []
+        base = [m for m, k in parts if k == "palette"]
+        tiled = aid.startswith("roof_") or r["kit"] == "fort"
+        on_border = lambda p0, p1: any(abs(abs(p0[i]) - 1) < 1e-4 and abs(p0[i] - p1[i]) < 1e-4 for i in (0, 2))
+        out = []
+        snow = season.snow_layer(base, seam=on_border if tiled else None)
+        if len(snow.f):
+            out.append((snow, "snow"))
+        if r["kit"] in ("building", "fort", "landmark", "village", "camp", "debris") and not aid.startswith("bld_"):
+            rng = np.random.default_rng(var["seed"] * 7 + 3)
+            lv = season.leaf_litter(base, rng, density=9.0 if aid.startswith(("roof", "dormer")) else 3.0, size=(0.06, 0.11))
+            if len(lv.f):
+                out.append((lv, "leaves"))
+        return out
+
     for r in REGISTRY:
         for var in r["variants"]:
             params = {k: v for k, v in var.items() if k not in ("seed", "suffix")}
@@ -37,7 +57,8 @@ def main():
             else:
                 mesh, collider = res if isinstance(res, tuple) else (res, "aabb")
                 parts = [(mesh, "palette")]
-            allv = np.vstack([m.v for m, _ in parts if len(m.v)])
+            parts = list(parts) + seasonal(r, var, parts)
+            allv = np.vstack([m.v for m, k in parts if len(m.v) and k not in ("snow", "leaves")])
             lo, hi = allv.min(0), allv.max(0)
             if collider == "aabb":
                 collider = {"shape": "box", "center": ((lo + hi) / 2).round(3).tolist(),
@@ -54,7 +75,7 @@ def main():
     catalog = {
         "name": "lowpoly-kit", "version": VERSION, "license": "TBD",
         "units": "meters", "up": "+Y", "origin": "base-center",
-        "palette": {"grid": palette.GRID, "names": palette.NAMES,
+        "palette": {"grid": palette.GRID, "names": palette.NAMES, "seasonal": season.SEASONAL,
                     "colorways": {cw: f"palettes/{cw}.png" for cw in palette.COLORWAYS},
                     "emissive": {cw: f"palettes/{cw}_emissive.png" for cw in palette.COLORWAYS}},
         "kits": sorted({i["kit"] for i in items}),

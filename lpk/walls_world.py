@@ -15,6 +15,7 @@ import numpy as np
 
 from .geo import Mesh, merge, box, cylinder, icosphere, lathe
 from .palette import C
+from .walls import flaked_plaster, cracks, stains, moss
 from .walls import (STOREY, WALL_T, PILLAR, X0, X1, OUT, BEAM_H, TOP_PILLAR, slab, prism, arch_poly,
                     opening_top, panel, free_spans, beam, stone_row, glass_window, plank_door, awning,
                     flower_pots, balcony as _balcony, _jagged)
@@ -204,6 +205,10 @@ def _oriental(kind, ground, ops, rng):
         px = rng.uniform(X0 + 0.1, X1 - 0.4); py = rng.uniform(base_top + 0.2, 2.0)
         if not any(o[0] - 0.12 < px + 0.3 and px < o[1] + 0.12 and o[2] - 0.1 < py + 0.3 and py < opening_top(o) + 0.15 for o in ops):
             parts.append(slab(px, px + rng.uniform(0.2, 0.32), py, py + rng.uniform(0.15, 0.3), zf - 0.006, zf, C.WALL_DARK))
+    if rng.random() < 0.6:
+        parts += flaked_plaster(ops, base_top + 0.1, 2.3, zf, rng, brick=C.ROOF_DARK, back=C.WALL_DARK)
+    parts += cracks(ops, base_top, 2.3, zf, rng, n=int(rng.integers(0, 2)))
+    parts += stains(ops, zf)
     for o in ops:
         x0, x1, oy0, oy1, sh = o
         top = opening_top(o)
@@ -940,6 +945,13 @@ def wall(family, kind, ground, seed=0):
     rng = np.random.default_rng(seed)
     ops = [tuple(o) for o in OPENINGS[family].get(kind, [])]
     parts = _BUILD[family](kind, ground, ops, rng)
+    if ground and family in ("asian", "classical", "brick", "oriental"):
+        top = {"asian": 0.42, "classical": 0.15, "brick": 0.55, "oriental": 0.35}[family]
+        dz = {"asian": 0.3, "classical": 0.31, "brick": 0.06, "oriental": 0.06}[family]
+        for a, b in free_spans([o for o in ops if o[2] <= 0.01]):
+            parts += moss(a, b, top, OUT - dz, rng, n=max(1, int((b - a) * 2.5)))
+    if family == "classical":
+        parts += stains(ops, OUT, C.WALL_DARK)
     return merge(*[p for p in parts if len(p.f)])
 
 

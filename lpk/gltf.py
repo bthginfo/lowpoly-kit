@@ -84,6 +84,9 @@ def write_glb(path, parts, name, extras, colorway="summer"):
             if has_emissive:
                 m["emissiveTexture"] = {"index": 1}
                 m["emissiveFactor"] = [1.0, 1.0, 1.0]
+        elif k in ("snow", "leaves"):
+            m = {"name": "season_" + k, "pbrMetallicRoughness": {
+                "baseColorTexture": {"index": 0}, "metallicFactor": 0.0, "roughnessFactor": 0.95 if k == "snow" else 0.85}}
         elif k == "water":
             m = {"name": "water", "alphaMode": "BLEND", "pbrMetallicRoughness": {
                 "baseColorTexture": {"index": 0}, "baseColorFactor": [1, 1, 1, WATER_ALPHA],
