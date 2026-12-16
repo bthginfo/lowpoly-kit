@@ -92,7 +92,7 @@ for ft in F.TYPES:
         FORT["tables"][ft][m] = [f"fort_{ft}_{F.SHAPES[c]}", r]
     for mask, shape in F.SHAPES.items():
         def _mfo(ft=ft, mask=mask):
-            return lambda rng: _piece(F.fort_piece(ft, mask, seed=hash((ft, mask)) % 1000), {"piece": "fort", "type": ft, "mask": mask}, {"shape": "mesh"})
+            return lambda rng: _piece(F.fort_piece(ft, mask, seed=sum(map(ord, ft)) * 17 + mask), {"piece": "fort", "type": ft, "mask": mask}, {"shape": "mesh"})
         asset(f"fort_{ft}_{shape}", "fort", ["fort", "wall", ft], [{"seed": 0, "suffix": ""}], name=f"Mauer {ft} {shape}")(_mfo())
     if ft != "castle_ruin":
         asset(f"fort_{ft}_gate", "fort", ["fort", "gate", ft], [{"seed": 0, "suffix": ""}], name=f"Tor {ft}")(
