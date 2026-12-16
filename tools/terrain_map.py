@@ -444,104 +444,129 @@ FLOOR_VARIANT = ["a", "a", "a", "b", "a", "c", "a", "b", "a", "a"]
 
 
 def parse_rooms(text):
-    """-> (default_theme, {room letter: theme}, grid of (letter, door, feature) or None)."""
-    head, _, body = text.partition("---")
+    """-> (default_theme, {room letter: theme}, levels) with levels = [grid, ...] (bottom up, 3 m
+    apart, separated by '---' lines) and cells (letter, door cell, feature, door sides) or None."""
+    chunks, cur = [], []
+    for ln in text.splitlines():
+        if ln.strip() == "---":
+            chunks.append(cur); cur = []
+        else:
+            cur.append(ln)
+    chunks.append(cur)
+    head, bodies = (chunks[0], chunks[1:]) if len(chunks) > 1 else ([], chunks)
     default, themes = "crypt", {}
-    for ln in head.splitlines():
+    for ln in head:
         w = ln.split()
         if len(w) == 2 and w[0] == "theme":
             default = w[1]
         elif len(w) == 3 and w[0] == "room":
             themes[w[1]] = w[2]
-    grid = []
-    for ln in body.strip("\n").splitlines():
-        if not ln.strip():
-            continue
-        row = []
-        for tok in ln.split():
-            c = tok[0]
-            if not c.isalpha():
-                row.append(None)
-            else:
-                row.append((c.lower(), c.isupper(), tok[1] if len(tok) > 1 and tok[1] in ROOM_FEATURES else ""))
-        grid.append(row)
-    return default, themes, grid
+    levels = []
+    for body in bodies:
+        grid = []
+        for ln in body:
+            if not ln.strip():
+                continue
+            row = []
+            for tok in ln.split():
+                c = tok[0]
+                if not c.isalpha():
+                    row.append(None)
+                    continue
+                feat = next((ch for ch in tok[1:] if ch in ROOM_FEATURES), "")
+                sides = "".join(d for d in ORDER if d in tok[1:])
+                row.append((c.lower(), c.isupper(), feat, sides))
+            grid.append(row)
+        levels.append(grid)
+    return default, themes, levels
 
 
 def resolve_rooms(parsed, catalog):
-    """-> placements {id, pos, rot, theme}: floors (incl. stairs, water, traps), ceilings, walls
-    (decorated face into the owning cell), pillars."""
-    default, themes, grid = parsed
+    """-> placements {id, pos, rot, theme}: per level floors (incl. stairs, water, traps and the
+    stairwell hole above stairs up), ceilings (only where no room is above), walls (decorated face
+    into the owning cell), pillars."""
+    default, themes, levels = parsed
     TS = catalog["terrain"]["conventions"]["tile_size"]
-    H = len(grid)
-    W = max((len(r) for r in grid), default=0)
+    SH = 3.0
+    out = []
 
-    def cell(i, j):
-        if 0 <= j < H and 0 <= i < len(grid[j]):
-            return grid[j][i]
+    def at(k, i, j):
+        if 0 <= k < len(levels):
+            g = levels[k]
+            if 0 <= j < len(g) and 0 <= i < len(g[j]):
+                return g[j][i]
         return None
 
-    def theme_of(c):
-        return themes.get(c[0], default)
+    def solid_first(k, i, j):
+        return next((d for d in ORDER if not at(k, i + DIRS[d][0], j + DIRS[d][1])), None)
 
-    # door edges: from every upper-case cell to each neighbouring cell of another room;
-    # if it has none, to its first solid side (an exit)
-    doors = set()
-    for j in range(H):
-        for i in range(len(grid[j])):
-            c = cell(i, j)
-            if not c or not c[1]:
-                continue
-            other = [d for d in ORDER if cell(i + DIRS[d][0], j + DIRS[d][1]) and cell(i + DIRS[d][0], j + DIRS[d][1])[0] != c[0]]
-            if not other:
-                other = [d for d in ORDER if not cell(i + DIRS[d][0], j + DIRS[d][1])][:1]
-            for d in other:
-                doors.add((i, j, d))
-                doors.add((i + DIRS[d][0], j + DIRS[d][1], OPP[d]))
-    out, pillars = [], {}
-    for j in range(H):
-        for i in range(len(grid[j])):
-            c = cell(i, j)
-            if not c:
-                continue
-            th = theme_of(c)
-            cx, cz = i * TS, j * TS
-            feat = ROOM_FEATURES.get(c[2])
-            rot = 0
-            if feat in ("stairs_down", "stairs_up"):
-                solid = [d for d in ORDER if not cell(i + DIRS[d][0], j + DIRS[d][1])]
-                rot = EDGE_ROT[solid[0]] if solid else 0
-                fid = f"room_{th}_{feat}"
-            elif feat == "floor_water":
-                n = cell(i, j - 1); s = cell(i, j + 1)
-                rot = 0 if ((n and n[2] == "~") or (s and s[2] == "~")) else 1
-                fid = f"room_{th}_floor_water"
-            elif feat == "floor_trap":
-                fid = f"room_{th}_floor_trap"
-            else:
-                fid = f"room_{th}_floor_{FLOOR_VARIANT[_hash(i, j, 0, 0)]}"
-                rot = (i * 3 + j * 5) % 4
-            out.append({"id": fid, "pos": (cx, 0.0, cz), "rot": rot, "theme": th})
-            out.append({"id": f"room_{th}_ceiling", "pos": (cx, 0.0, cz), "rot": 0, "theme": th})
-            for si, d in enumerate(ORDER):
-                dx, dz = DIRS[d]
-                n = cell(i + dx, j + dz)
-                if n and n[0] == c[0]:
+    for k, grid in enumerate(levels):
+        y = k * SH
+        cell = lambda i, j: at(k, i, j)
+        doors = set()
+        for j in range(len(grid)):
+            for i in range(len(grid[j])):
+                c = cell(i, j)
+                if not c:
                     continue
-                if n and n[0] < c[0]:
-                    continue                                     # the other room owns this wall
-                if (i, j, d) in doors:
-                    kind = "door"
+                sides = list(c[3])
+                if c[1]:
+                    other = [d for d in ORDER if cell(i + DIRS[d][0], j + DIRS[d][1]) and cell(i + DIRS[d][0], j + DIRS[d][1])[0] != c[0]]
+                    if not other and not sides:
+                        other = [d for d in ORDER if not cell(i + DIRS[d][0], j + DIRS[d][1])][:1]
+                    sides += other
+                for d in sides:
+                    doors.add((i, j, d))
+                    doors.add((i + DIRS[d][0], j + DIRS[d][1], OPP[d]))
+        pillars = {}
+        for j in range(len(grid)):
+            for i in range(len(grid[j])):
+                c = cell(i, j)
+                if not c:
+                    continue
+                th = themes.get(c[0], default)
+                cx, cz = i * TS, j * TS
+                feat = ROOM_FEATURES.get(c[2])
+                below = at(k - 1, i, j)
+                rot = 0
+                if below and below[2] == "<":                             # stairwell from the level below
+                    sd = solid_first(k - 1, i, j)
+                    fid, rot = f"room_{th}_floor_hole", (EDGE_ROT[sd] if sd else 0)
+                elif feat in ("stairs_down", "stairs_up"):
+                    sd = solid_first(k, i, j)
+                    rot = EDGE_ROT[sd] if sd else 0
+                    fid = f"room_{th}_{feat}"
+                elif feat == "floor_water":
+                    n = cell(i, j - 1); s_ = cell(i, j + 1)
+                    rot = 0 if ((n and n[2] == "~") or (s_ and s_[2] == "~")) else 1
+                    fid = f"room_{th}_floor_water"
+                elif feat == "floor_trap":
+                    fid = f"room_{th}_floor_trap"
                 else:
-                    h = _hash(i, j, si, 1)
-                    kind = "plain" if h < 6 else ("deco1" if h < 8 else "deco2")
-                out.append({"id": f"room_{th}_wall_{kind}", "pos": (cx + dx * TS / 2, 0.0, cz + dz * TS / 2),
-                            "rot": EDGE_ROT[d], "theme": th})
-                tx, tz = -dz, dx
-                for sgn in (-1, 1):
-                    pillars.setdefault((2 * i + dx + sgn * tx, 2 * j + dz + sgn * tz), th)
-    for (vx, vz), th in sorted(pillars.items()):
-        out.append({"id": f"room_{th}_pillar", "pos": (vx * TS / 2, 0.0, vz * TS / 2), "rot": 0, "theme": th})
+                    fid = f"room_{th}_floor_{FLOOR_VARIANT[_hash(i, j, k, 0)]}"
+                    rot = (i * 3 + j * 5 + k) % 4
+                out.append({"id": fid, "pos": (cx, y, cz), "rot": rot, "theme": th})
+                if not at(k + 1, i, j):
+                    out.append({"id": f"room_{th}_ceiling", "pos": (cx, y, cz), "rot": 0, "theme": th})
+                for si, d in enumerate(ORDER):
+                    dx, dz = DIRS[d]
+                    n = cell(i + dx, j + dz)
+                    if n and n[0] == c[0]:
+                        continue
+                    if n and n[0] < c[0]:
+                        continue
+                    if (i, j, d) in doors:
+                        kind = "door"
+                    else:
+                        h = _hash(i, j, si, 1 + k)
+                        kind = "plain" if h < 6 else ("deco1" if h < 8 else "deco2")
+                    out.append({"id": f"room_{th}_wall_{kind}", "pos": (cx + dx * TS / 2, y, cz + dz * TS / 2),
+                                "rot": EDGE_ROT[d], "theme": th})
+                    tx, tz = -dz, dx
+                    for sgn in (-1, 1):
+                        pillars.setdefault((2 * i + dx + sgn * tx, 2 * j + dz + sgn * tz), th)
+        for (vx, vz), th in sorted(pillars.items()):
+            out.append({"id": f"room_{th}_pillar", "pos": (vx * TS / 2, y, vz * TS / 2), "rot": 0, "theme": th})
     return out
 
 
@@ -559,6 +584,104 @@ def random_rooms(rng, W=12, H=9):
                     tok = tok.upper()
                 if rng.random() < 0.1:
                     tok += rng.choice("><~!")
+                if rng.random() < 0.06:
+                    tok += rng.choice("NESW")
                 g[j][i] = tok
     head = f"theme {rng.choice(themes)}\n" + "".join(f"room {l} {rng.choice(themes)}\n" for l in letters[:3] if rng.random() < 0.6)
-    return head + "---\n" + "\n".join(" ".join(r) for r in g) + "\n"
+    text = head + "---\n" + "\n".join(" ".join(r) for r in g) + "\n"
+    if rng.random() < 0.5:                                    # an upper level over part of it
+        g2 = [[(t[0] + ("" if rng.random() < 0.8 else rng.choice("NESW<"))) if t != "#" and rng.random() < 0.6 else "#" for t in r] for r in g]
+        text += "---\n" + "\n".join(" ".join(r) for r in g2) + "\n"
+    return text
+
+
+def building_interior(bgrid, i0, j0, catalog):
+    """Room map text for the house that contains building cell (i0, j0): same footprint, one level
+    per storey, the building's doors as exits, stairs where an upper storey exists. Returns
+    (text, (di, dj)) with di, dj = cell offset of the room map's column/row 0 in the town grid."""
+    styles = {v["letter"]: k for k, v in catalog["styles"].items()}
+    H, W = len(bgrid), len(bgrid[0])
+
+    def bld(i, j):
+        c = bgrid[j][i] if 0 <= i < W and 0 <= j < H else None
+        return c if c and c[0] == "b" and "x" not in c[3] else None
+    start = bld(i0, j0)
+    if not start:
+        return None, None
+    st = start[2]
+    comp, todo = set(), [(i0, j0)]
+    while todo:
+        i, j = todo.pop()
+        if (i, j) in comp:
+            continue
+        comp.add((i, j))
+        for d in ORDER:
+            n = (i + DIRS[d][0], j + DIRS[d][1])
+            c = bld(*n)
+            if c and c[2] == st and n not in comp:
+                todo.append(n)
+    xs, zs = [i for i, _ in comp], [j for _, j in comp]
+    ia, ib, ja, jb = min(xs) - 1, max(xs) + 1, min(zs) - 1, max(zs) + 1
+    style = styles[st]
+    theme = catalog["styles"][style].get("interior", "cozy")
+    top = max(bld(i, j)[1] for i, j in comp)
+    has_door = any(d in bld(i, j)[3] for i, j in comp for d in ORDER)
+    first = min(comp, key=lambda c: (c[1], c[0]))
+    levels, prev = [], None
+    for k in range(top):
+        cells = {c for c in comp if bld(*c)[1] > k}
+        up = {c for c in comp if bld(*c)[1] > k + 1}
+        stairs = None
+        if up:
+            def solids(c):
+                return sum(1 for d in ORDER if (c[0] + DIRS[d][0], c[1] + DIRS[d][1]) not in cells)
+            cand = [c for c in sorted(up, key=lambda c: (c[1], c[0])) if c != prev and not (k == 0 and any(d in bld(*c)[3] for d in ORDER))]
+            cand = [c for c in cand if solids(c) > 0] or cand
+            if cand:
+                stairs = max(cand, key=lambda c: (solids(c), -c[1], -c[0]))
+        rows = []
+        for j in range(ja, jb + 1):
+            row = []
+            for i in range(ia, ib + 1):
+                if (i, j) not in cells:
+                    row.append("#")
+                    continue
+                tok = "a"
+                if (i, j) == stairs:
+                    tok += "<"
+                if k == 0:
+                    sides = "".join(d for d in ORDER if d in bld(i, j)[3])
+                    if not has_door and (i, j) == first:
+                        sides = next(d for d in ORDER if (i + DIRS[d][0], j + DIRS[d][1]) not in cells)
+                    tok += sides
+                row.append(tok)
+            rows.append(" ".join(row))
+        levels.append("\n".join(rows))
+        prev = stairs
+    text = f"theme {theme}\n" + "".join("---\n" + lv + "\n" for lv in levels)
+    return text, (ia, ja)
+
+
+def interior_components(bgrid):
+    """First cell (row-major) of every house (same-style component of intact building cells)."""
+    H, W = len(bgrid), len(bgrid[0])
+    seen, firsts = set(), []
+    for j in range(H):
+        for i in range(W):
+            c = bgrid[j][i]
+            if not c or c[0] != "b" or "x" in c[3] or (i, j) in seen:
+                continue
+            firsts.append((i, j))
+            todo = [(i, j)]
+            while todo:
+                a, b = todo.pop()
+                if (a, b) in seen:
+                    continue
+                seen.add((a, b))
+                for d in ORDER:
+                    n = (a + DIRS[d][0], b + DIRS[d][1])
+                    if 0 <= n[0] < W and 0 <= n[1] < H:
+                        cc = bgrid[n[1]][n[0]]
+                        if cc and cc[0] == "b" and "x" not in cc[3] and cc[2] == c[2]:
+                            todo.append(n)
+    return firsts

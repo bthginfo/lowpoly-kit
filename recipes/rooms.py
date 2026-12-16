@@ -10,8 +10,10 @@ ROOMS = {
     "floor_variants": ["a", "b", "c"],
     "features": {">": "stairs_down", "<": "stairs_up", "~": "floor_water", "!": "floor_trap"},
     "stairs": "stairs_up rises 3 m from +Z to -Z; stairs_down sinks 3 m from +Z to -Z",
-    "map": "header lines 'theme <name>' and 'room <letter> <theme>', then '---', then cells: '#' solid, "
-           "a room letter (upper case = door cell) plus an optional feature char",
+    "map": "header lines 'theme <name>' and 'room <letter> <theme>', then one grid per level (3 m apart, bottom "
+           "up), each after a '---' line. Cells: '#' solid, or a room letter (upper case = doors to neighbouring "
+           "rooms, else an exit) plus optional feature char and door sides N E S W",
+    "levels": "stairs_up ('<') leads to the level above, which gets floor_hole in that cell; ceilings only where no room is above",
 }
 
 
@@ -38,6 +40,8 @@ for th in R.THEMES:
             return {"parts": [(m, "palette"), (w, "water")], "collider": "aabb", "extras": {"room": {"piece": "floor", "theme": th, "feature": "water"}}}
         return fn
     asset(f"room_{th}_floor_water", "room", ["room", "floor", "water", th], [{"seed": 0, "suffix": ""}], name=f"{th} Wasserrinne")(_water())
+    asset(f"room_{th}_floor_hole", "room", ["room", "floor", "stairwell", th], [{"seed": 0, "suffix": ""}], name=f"{th} Treppenloch")(
+        (lambda th: lambda rng: _p(R.room_floor_hole(th, 8), {"piece": "floor", "theme": th, "feature": "stairwell"}, {"shape": "mesh"}))(th))
     asset(f"room_{th}_floor_trap", "room", ["room", "floor", "trap", th], [{"seed": 0, "suffix": ""}], name=f"{th} Fallgrube")(
         (lambda th: lambda rng: _p(R.room_floor_trap(th, 9), {"piece": "floor", "theme": th, "feature": "trap"}, {"shape": "mesh"}))(th))
     for up in (True, False):

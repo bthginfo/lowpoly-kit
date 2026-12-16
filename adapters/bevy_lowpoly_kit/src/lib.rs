@@ -19,7 +19,7 @@ use serde::Deserialize;
 
 pub mod terrain;
 pub use terrain::{
-    parse_buildings, parse_map, parse_rooms, resolve, resolve_buildings, resolve_rooms, RoomCell, RoomMap, BiomeInfo, BuildingInfo, LiquidInfo, PiecePlacement,
+    building_interior, interior_components, parse_buildings, parse_map, parse_rooms, resolve, resolve_buildings, resolve_rooms, RoomCell, RoomMap, BiomeInfo, BuildingInfo, LiquidInfo, PiecePlacement,
     StyleInfo, TerrainInfo, TilePlacement,
 };
 

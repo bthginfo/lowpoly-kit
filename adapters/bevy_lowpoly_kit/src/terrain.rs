@@ -271,6 +271,9 @@ fn hip_roof() -> String { "hip".into() }
 /// A building style: palette per season, building tradition (wall family) and roof profile.
 #[derive(Debug, Clone, Deserialize)]
 pub struct StyleInfo {
+    /// Room theme used when a building of this style is entered.
+    #[serde(default)]
+    pub interior: Option<String>,
     pub letter: String,
     pub name: String,
     pub family: String,
@@ -472,119 +475,251 @@ pub fn resolve_buildings(
 
 // ------------------------------------------------------------------- rooms
 
-/// One room cell: room letter (lower case), door cell, feature char ('>' '<' '~' '!' or ' ').
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// One room cell: room letter (lower case), door cell, feature char ('>' '<' '~' '!' or ' '),
+/// explicit door sides ("NESW" subset).
+#[derive(Debug, Clone, PartialEq)]
 pub struct RoomCell {
     pub room: char,
     pub door: bool,
     pub feature: char,
+    pub sides: String,
 }
 
-/// Parsed room map: default theme, per-room themes, grid (None = solid).
+/// Parsed room map: default theme, per-room themes, levels (bottom up, 3 m apart; None = solid).
 #[derive(Debug, Clone)]
 pub struct RoomMap {
     pub default_theme: String,
     pub themes: HashMap<char, String>,
-    pub grid: Vec<Vec<Option<RoomCell>>>,
+    pub levels: Vec<Vec<Vec<Option<RoomCell>>>>,
 }
 
 const ROOM_FEATURES: [char; 4] = ['>', '<', '~', '!'];
 const FLOOR_VARIANT: [&str; 10] = ["a", "a", "a", "b", "a", "c", "a", "b", "a", "a"];
 
-/// Parses an interior / dungeon map: `theme <name>`, `room <letter> <name>`, `---`, grid.
+/// Parses an interior / dungeon map: `theme <name>`, `room <letter> <name>`, then one grid per
+/// level, each after a `---` line.
 pub fn parse_rooms(text: &str) -> RoomMap {
-    let (head, body) = match text.find("---") { Some(k) => (&text[..k], &text[k + 3..]), None => ("", text) };
+    let mut chunks: Vec<Vec<&str>> = vec![Vec::new()];
+    for ln in text.lines() {
+        if ln.trim() == "---" { chunks.push(Vec::new()); } else { chunks.last_mut().unwrap().push(ln); }
+    }
+    let (head, bodies): (Vec<&str>, Vec<Vec<&str>>) =
+        if chunks.len() > 1 { (chunks[0].clone(), chunks[1..].to_vec()) } else { (Vec::new(), chunks) };
     let mut default_theme = "crypt".to_string();
     let mut themes = HashMap::new();
-    for ln in head.lines() {
+    for ln in head {
         let w: Vec<&str> = ln.split_whitespace().collect();
         if w.len() == 2 && w[0] == "theme" { default_theme = w[1].to_string(); }
         if w.len() == 3 && w[0] == "room" { themes.insert(w[1].chars().next().unwrap(), w[2].to_string()); }
     }
-    let grid = body.lines().filter(|l| !l.trim().is_empty()).map(|l| {
-        l.split_whitespace().map(|t| {
-            let mut cs = t.chars();
-            let c = cs.next().unwrap();
-            if !c.is_ascii_alphabetic() { return None; }
-            let f = cs.next().filter(|f| ROOM_FEATURES.contains(f)).unwrap_or(' ');
-            Some(RoomCell { room: c.to_ascii_lowercase(), door: c.is_ascii_uppercase(), feature: f })
+    let levels = bodies.iter().map(|body| {
+        body.iter().filter(|l| !l.trim().is_empty()).map(|l| {
+            l.split_whitespace().map(|t| {
+                let c = t.chars().next().unwrap();
+                if !c.is_ascii_alphabetic() { return None; }
+                let rest: Vec<char> = t.chars().skip(1).collect();
+                let feature = rest.iter().copied().find(|f| ROOM_FEATURES.contains(f)).unwrap_or(' ');
+                let sides: String = ORDER.iter().copied().filter(|d| rest.contains(d)).collect();
+                Some(RoomCell { room: c.to_ascii_lowercase(), door: c.is_ascii_uppercase(), feature, sides })
+            }).collect()
         }).collect()
     }).collect();
-    RoomMap { default_theme, themes, grid }
+    RoomMap { default_theme, themes, levels }
 }
 
-/// Floors (with stairs, water channels, traps), ceilings, walls (decorated face into the owning
-/// cell) and pillars of a room map. `style` of each placement is the room theme.
+/// Floors (with stairs, water channels, traps and stairwell holes), ceilings (where no room is
+/// above), walls (decorated face into the owning cell) and pillars of every level.
+/// `style` of each placement is the room theme.
 pub fn resolve_rooms(map: &RoomMap, terrain: &TerrainInfo) -> Vec<PiecePlacement> {
     let ts = terrain.conventions.tile_size;
-    let g = &map.grid;
-    let h = g.len() as i32;
-    let cell = |i: i32, j: i32| -> Option<RoomCell> {
-        if j >= 0 && j < h && i >= 0 && (i as usize) < g[j as usize].len() { g[j as usize][i as usize] } else { None }
+    let sh = 3.0f32;
+    let at = |k: i32, i: i32, j: i32| -> Option<&RoomCell> {
+        if k < 0 || k as usize >= map.levels.len() { return None; }
+        let g = &map.levels[k as usize];
+        if j >= 0 && (j as usize) < g.len() && i >= 0 && (i as usize) < g[j as usize].len() { g[j as usize][i as usize].as_ref() } else { None }
     };
-    let theme_of = |c: RoomCell| map.themes.get(&c.room).cloned().unwrap_or_else(|| map.default_theme.clone());
-    let mut doors: HashSet<(i32, i32, char)> = HashSet::new();
-    for j in 0..h {
-        for i in 0..g[j as usize].len() as i32 {
-            let Some(c) = cell(i, j) else { continue };
-            if !c.door { continue; }
-            let mut other: Vec<char> = ORDER.iter().copied().filter(|&d| {
-                let (dx, dz) = dir(d);
-                cell(i + dx, j + dz).is_some_and(|n| n.room != c.room)
-            }).collect();
-            if other.is_empty() {
-                other = ORDER.iter().copied().filter(|&d| { let (dx, dz) = dir(d); cell(i + dx, j + dz).is_none() }).take(1).collect();
-            }
-            for d in other {
-                let (dx, dz) = dir(d);
-                doors.insert((i, j, d));
-                doors.insert((i + dx, j + dz, opp(d)));
-            }
-        }
-    }
+    let solid_first = |k: i32, i: i32, j: i32| ORDER.iter().copied().find(|&d| { let (dx, dz) = dir(d); at(k, i + dx, j + dz).is_none() });
     let rot_of = |d: char| -> u8 { match d { 'N' => 0, 'W' => 1, 'S' => 2, _ => 3 } };
     let mut out = Vec::new();
-    let mut pillars: std::collections::BTreeMap<(i32, i32), String> = std::collections::BTreeMap::new();
-    for j in 0..h {
-        for i in 0..g[j as usize].len() as i32 {
-            let Some(c) = cell(i, j) else { continue };
-            let th = theme_of(c);
-            let (cx, cz) = (i as f32 * ts, j as f32 * ts);
-            let (fid, rot) = match c.feature {
-                '>' | '<' => {
-                    let solid = ORDER.iter().copied().find(|&d| { let (dx, dz) = dir(d); cell(i + dx, j + dz).is_none() });
-                    let f = if c.feature == '>' { "stairs_down" } else { "stairs_up" };
-                    (format!("room_{th}_{f}"), solid.map(rot_of).unwrap_or(0))
+    for (k, grid) in map.levels.iter().enumerate() {
+        let k = k as i32;
+        let y = k as f32 * sh;
+        let cell = |i: i32, j: i32| at(k, i, j);
+        let mut doors: HashSet<(i32, i32, char)> = HashSet::new();
+        for j in 0..grid.len() as i32 {
+            for i in 0..grid[j as usize].len() as i32 {
+                let Some(c) = cell(i, j) else { continue };
+                let mut sides: Vec<char> = c.sides.chars().collect();
+                if c.door {
+                    let mut other: Vec<char> = ORDER.iter().copied().filter(|&d| {
+                        let (dx, dz) = dir(d);
+                        cell(i + dx, j + dz).is_some_and(|n| n.room != c.room)
+                    }).collect();
+                    if other.is_empty() && sides.is_empty() {
+                        other = ORDER.iter().copied().filter(|&d| { let (dx, dz) = dir(d); cell(i + dx, j + dz).is_none() }).take(1).collect();
+                    }
+                    sides.extend(other);
                 }
-                '~' => {
-                    let along = cell(i, j - 1).is_some_and(|n| n.feature == '~') || cell(i, j + 1).is_some_and(|n| n.feature == '~');
-                    (format!("room_{th}_floor_water"), if along { 0 } else { 1 })
+                for d in sides {
+                    let (dx, dz) = dir(d);
+                    doors.insert((i, j, d));
+                    doors.insert((i + dx, j + dz, opp(d)));
                 }
-                '!' => (format!("room_{th}_floor_trap"), 0),
-                _ => (format!("room_{th}_floor_{}", FLOOR_VARIANT[hash4(i, j, 0, 0) as usize]), ((i * 3 + j * 5) % 4) as u8),
-            };
-            out.push(PiecePlacement { id: fid, pos: [cx, 0.0, cz], rot, style: th.clone() });
-            out.push(PiecePlacement { id: format!("room_{th}_ceiling"), pos: [cx, 0.0, cz], rot: 0, style: th.clone() });
-            for (si, &d) in ORDER.iter().enumerate() {
-                let (dx, dz) = dir(d);
-                if let Some(n) = cell(i + dx, j + dz) {
-                    if n.room == c.room || n.room < c.room { continue; }
-                }
-                let kind = if doors.contains(&(i, j, d)) { "door" } else {
-                    let hh = hash4(i, j, si as i32, 1);
-                    if hh < 6 { "plain" } else if hh < 8 { "deco1" } else { "deco2" }
+            }
+        }
+        let mut pillars: std::collections::BTreeMap<(i32, i32), String> = std::collections::BTreeMap::new();
+        for j in 0..grid.len() as i32 {
+            for i in 0..grid[j as usize].len() as i32 {
+                let Some(c) = cell(i, j) else { continue };
+                let th = map.themes.get(&c.room).cloned().unwrap_or_else(|| map.default_theme.clone());
+                let (cx, cz) = (i as f32 * ts, j as f32 * ts);
+                let below_stairs = at(k - 1, i, j).is_some_and(|b| b.feature == '<');
+                let (fid, rot) = if below_stairs {
+                    (format!("room_{th}_floor_hole"), solid_first(k - 1, i, j).map(rot_of).unwrap_or(0))
+                } else {
+                    match c.feature {
+                        '>' | '<' => {
+                            let f = if c.feature == '>' { "stairs_down" } else { "stairs_up" };
+                            (format!("room_{th}_{f}"), solid_first(k, i, j).map(rot_of).unwrap_or(0))
+                        }
+                        '~' => {
+                            let along = cell(i, j - 1).is_some_and(|n| n.feature == '~') || cell(i, j + 1).is_some_and(|n| n.feature == '~');
+                            (format!("room_{th}_floor_water"), if along { 0 } else { 1 })
+                        }
+                        '!' => (format!("room_{th}_floor_trap"), 0),
+                        _ => (format!("room_{th}_floor_{}", FLOOR_VARIANT[hash4(i, j, k, 0) as usize]), ((i * 3 + j * 5 + k) % 4) as u8),
+                    }
                 };
-                out.push(PiecePlacement { id: format!("room_{th}_wall_{kind}"),
-                    pos: [cx + dx as f32 * ts / 2.0, 0.0, cz + dz as f32 * ts / 2.0], rot: rot_of(d), style: th.clone() });
-                let (tx, tz) = (-dz, dx);
-                for sg in [-1, 1] {
-                    pillars.entry((2 * i + dx + sg * tx, 2 * j + dz + sg * tz)).or_insert_with(|| th.clone());
+                out.push(PiecePlacement { id: fid, pos: [cx, y, cz], rot, style: th.clone() });
+                if at(k + 1, i, j).is_none() {
+                    out.push(PiecePlacement { id: format!("room_{th}_ceiling"), pos: [cx, y, cz], rot: 0, style: th.clone() });
+                }
+                for (si, &d) in ORDER.iter().enumerate() {
+                    let (dx, dz) = dir(d);
+                    if let Some(n) = cell(i + dx, j + dz) {
+                        if n.room == c.room || n.room < c.room { continue; }
+                    }
+                    let kind = if doors.contains(&(i, j, d)) { "door" } else {
+                        let hh = hash4(i, j, si as i32, 1 + k);
+                        if hh < 6 { "plain" } else if hh < 8 { "deco1" } else { "deco2" }
+                    };
+                    out.push(PiecePlacement { id: format!("room_{th}_wall_{kind}"),
+                        pos: [cx + dx as f32 * ts / 2.0, y, cz + dz as f32 * ts / 2.0], rot: rot_of(d), style: th.clone() });
+                    let (tx, tz) = (-dz, dx);
+                    for sg in [-1, 1] {
+                        pillars.entry((2 * i + dx + sg * tx, 2 * j + dz + sg * tz)).or_insert_with(|| th.clone());
+                    }
+                }
+            }
+        }
+        for ((vx, vz), th) in pillars {
+            out.push(PiecePlacement { id: format!("room_{th}_pillar"), pos: [vx as f32 * ts / 2.0, y, vz as f32 * ts / 2.0], rot: 0, style: th });
+        }
+    }
+    out
+}
+
+// -------------------------------------------------------- entering buildings
+
+/// Room map text for the house containing building cell (i0, j0) of a town map (same footprint,
+/// one level per storey, the building's doors as exits, stairs to upper storeys) and the cell
+/// offset of the room map's column/row 0 in the town grid.
+pub fn building_interior(
+    bgrid: &[Vec<Option<BuildingCell>>], i0: i32, j0: i32, styles: &HashMap<String, StyleInfo>,
+) -> Option<(String, (i32, i32))> {
+    let h = bgrid.len() as i32;
+    let w = bgrid.first().map(|r| r.len()).unwrap_or(0) as i32;
+    let bld = |i: i32, j: i32| -> Option<(u8, char, &str)> {
+        if i < 0 || i >= w || j < 0 || j >= h { return None; }
+        match &bgrid[j as usize][i as usize] {
+            Some(BuildingCell::Building(n, st, m)) if !m.contains('x') => Some((*n, *st, m.as_str())),
+            _ => None,
+        }
+    };
+    let (_, st, _) = bld(i0, j0)?;
+    let mut comp: HashSet<(i32, i32)> = HashSet::new();
+    let mut todo = vec![(i0, j0)];
+    while let Some((i, j)) = todo.pop() {
+        if !comp.insert((i, j)) { continue; }
+        for &d in ORDER.iter() {
+            let (dx, dz) = dir(d);
+            if let Some((_, s2, _)) = bld(i + dx, j + dz) {
+                if s2 == st && !comp.contains(&(i + dx, j + dz)) { todo.push((i + dx, j + dz)); }
+            }
+        }
+    }
+    let mut cells0: Vec<(i32, i32)> = comp.iter().copied().collect();
+    cells0.sort_by_key(|&(i, j)| (j, i));
+    let ia = cells0.iter().map(|c| c.0).min().unwrap() - 1;
+    let ib = cells0.iter().map(|c| c.0).max().unwrap() + 1;
+    let ja = cells0.iter().map(|c| c.1).min().unwrap() - 1;
+    let jb = cells0.iter().map(|c| c.1).max().unwrap() + 1;
+    let theme = styles.values().find(|v| v.letter.starts_with(st)).and_then(|v| v.interior.clone()).unwrap_or_else(|| "cozy".into());
+    let top = cells0.iter().map(|&(i, j)| bld(i, j).unwrap().0).max().unwrap();
+    let mods = |c: (i32, i32)| bld(c.0, c.1).unwrap().2;
+    let has_door = cells0.iter().any(|&c| ORDER.iter().any(|d| mods(c).contains(*d)));
+    let first = cells0[0];
+    let mut text = format!("theme {theme}\n");
+    let mut prev: Option<(i32, i32)> = None;
+    for k in 0..top {
+        let cells: HashSet<(i32, i32)> = cells0.iter().copied().filter(|&(i, j)| bld(i, j).unwrap().0 > k).collect();
+        let up: Vec<(i32, i32)> = cells0.iter().copied().filter(|&(i, j)| bld(i, j).unwrap().0 > k + 1).collect();
+        let solids = |c: (i32, i32)| ORDER.iter().filter(|&&d| { let (dx, dz) = dir(d); !cells.contains(&(c.0 + dx, c.1 + dz)) }).count();
+        let mut cand: Vec<(i32, i32)> = up.iter().copied()
+            .filter(|&c| Some(c) != prev && !(k == 0 && ORDER.iter().any(|d| mods(c).contains(*d)))).collect();
+        let walled: Vec<(i32, i32)> = cand.iter().copied().filter(|&c| solids(c) > 0).collect();
+        if !walled.is_empty() { cand = walled; }
+        let mut stairs: Option<(i32, i32)> = None;
+        for c in cand {
+            if stairs.is_none_or(|s| solids(c) > solids(s)) { stairs = Some(c); }
+        }
+        text.push_str("---\n");
+        for j in ja..=jb {
+            let row: Vec<String> = (ia..=ib).map(|i| {
+                if !cells.contains(&(i, j)) { return "#".to_string(); }
+                let mut tok = "a".to_string();
+                if stairs == Some((i, j)) { tok.push('<'); }
+                if k == 0 {
+                    let mut sides: String = ORDER.iter().copied().filter(|d| mods((i, j)).contains(*d)).collect();
+                    if !has_door && (i, j) == first {
+                        sides = ORDER.iter().copied().find(|&d| { let (dx, dz) = dir(d); !cells.contains(&(i + dx, j + dz)) }).map(String::from).unwrap_or_default();
+                    }
+                    tok.push_str(&sides);
+                }
+                tok
+            }).collect();
+            text.push_str(&row.join(" "));
+            text.push('\n');
+        }
+        prev = stairs;
+    }
+    Some((text, (ia, ja)))
+}
+
+/// First cell (row-major) of every house (same-style component of intact building cells).
+pub fn interior_components(bgrid: &[Vec<Option<BuildingCell>>]) -> Vec<(i32, i32)> {
+    let h = bgrid.len() as i32;
+    let w = bgrid.first().map(|r| r.len()).unwrap_or(0) as i32;
+    let key = |i: i32, j: i32| -> Option<char> {
+        if i < 0 || i >= w || j < 0 || j >= h { return None; }
+        match &bgrid[j as usize][i as usize] { Some(BuildingCell::Building(_, st, m)) if !m.contains('x') => Some(*st), _ => None }
+    };
+    let mut seen: HashSet<(i32, i32)> = HashSet::new();
+    let mut firsts = Vec::new();
+    for j in 0..h {
+        for i in 0..w {
+            let Some(st) = key(i, j) else { continue };
+            if seen.contains(&(i, j)) { continue; }
+            firsts.push((i, j));
+            let mut todo = vec![(i, j)];
+            while let Some((a, b)) = todo.pop() {
+                if !seen.insert((a, b)) { continue; }
+                for &d in ORDER.iter() {
+                    let (dx, dz) = dir(d);
+                    if key(a + dx, b + dz) == Some(st) { todo.push((a + dx, b + dz)); }
                 }
             }
         }
     }
-    for ((vx, vz), th) in pillars {
-        out.push(PiecePlacement { id: format!("room_{th}_pillar"), pos: [vx as f32 * ts / 2.0, 0.0, vz as f32 * ts / 2.0], rot: 0, style: th });
-    }
-    out
+    firsts
 }

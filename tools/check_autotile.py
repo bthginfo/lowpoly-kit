@@ -10,7 +10,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
-from terrain_map import resolve, parse, random_map, parse_buildings, resolve_buildings, random_buildings, parse_rooms, resolve_rooms, random_rooms   # noqa: E402
+from terrain_map import resolve, parse, random_map, parse_buildings, resolve_buildings, random_buildings, parse_rooms, resolve_rooms, random_rooms, building_interior, interior_components   # noqa: E402
 
 root = pathlib.Path(__file__).parent.parent
 dist = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "dist")
@@ -28,6 +28,8 @@ for name in ("interior_map.txt", "dungeon_map.txt"):
         maps.append((root / "viewer" / name).read_text())
 for _ in range(40):
     maps.append(random_rooms(rng))
+_bg = parse_buildings(maps[1])                 # every house of the example town, entered
+maps += [building_interior(_bg, i, j, catalog)[0] for i, j in interior_components(_bg)]
 
 bad = 0
 with tempfile.TemporaryDirectory() as tmp:
@@ -41,6 +43,11 @@ with tempfile.TemporaryDirectory() as tmp:
                   for p in resolve(parse(text), catalog)]
             py += [["B", p["id"], [round(v * 1000) / 1000 for v in p["pos"]], p["rot"], p["style"]]
                    for p in resolve_buildings(parse_buildings(text), parse(text), catalog)]
+            bg = parse_buildings(text)
+            for i, j in (interior_components(bg) if bg else []):
+                t, off = building_interior(bg, i, j, catalog)
+                if t:
+                    py.append(["I", i, j, t, off[0], off[1]])
         runs = {"js": ["node", str(root / "tools" / "resolve_js.mjs"), str(dist / "catalog.json"), str(f)]}
         if rust:
             runs["rust"] = [rust, str(dist / "catalog.json"), str(f)]

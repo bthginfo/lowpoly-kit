@@ -88,6 +88,7 @@ def main():
         "default_biome": "meadow",
         "styles": {k: {"letter": v["letter"], "name": v["name"], "family": v["family"], "roof": v["roof"],
                        "region": v["region"], "epoch": v["epoch"], "kind": v.get("kind", "building"),
+                       **({"interior": palette.INTERIOR_BY_FAMILY[v["family"]]} if v["family"] in palette.INTERIOR_BY_FAMILY else {}),
                        "palettes": {cw: f"palettes/{cw}_{k}.png" for cw in palette.COLORWAYS},
                        "emissive": {cw: f"palettes/{cw}_{k}_emissive.png" for cw in palette.COLORWAYS}}
                    for k, v in palette.STYLES.items()},

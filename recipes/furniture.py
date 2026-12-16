@@ -271,14 +271,18 @@ def rug(rng, w=1.6, d=2.6, round=False):
 @asset("chandelier", "furniture", ["furniture", "light"], [{"seed": 1515, "suffix": ""}], name="Kronleuchter")
 def chandelier(rng):
     """Origin at the ceiling (hangs down 1.2 m)."""
-    p = [slab(-0.01, 0.01, -0.7, 0, -0.01, 0.01, C.METAL)]
-    p.append(lathe([(0.75, 0), (0.75, 0.06), (0.7, 0.08), (0.0, 0.08)], 12, C.WOOD).move(0, -0.85, 0))
+    p = [slab(-0.01, 0.01, -0.75, 0, -0.01, 0.01, C.METAL), cylinder(0.06, 0.04, 0.12, 6, C.METAL).move(0, -0.87, 0)]
+    n = 8
+    for k in range(n):                                          # iron ring of eight bars
+        a0, a1 = 2 * math.pi * k / n, 2 * math.pi * (k + 1) / n
+        p.append(_rod(np.array([math.cos(a0) * 0.5, -0.85, math.sin(a0) * 0.5]), np.array([math.cos(a1) * 0.5, -0.85, math.sin(a1) * 0.5]), 0.03, C.WOOD, 4))
     for k in range(6):
         a = 2 * math.pi * k / 6
-        x, z = math.cos(a) * 0.68, math.sin(a) * 0.68
-        p.append(_rod(np.array([0, -0.7, 0]), np.array([x, -0.8, z]), 0.008, C.METAL, 4))
-        p.append(cylinder(0.03, 0.03, 0.14, 6, C.CREAM).move(x, -0.77, z))
-        p += _fire(x, -0.63, z, 0.2)
+        x, z = math.cos(a) * 0.5, math.sin(a) * 0.5
+        p.append(_rod(np.array([0, -0.12, 0]), np.array([x, -0.82, z]), 0.007, C.METAL, 3))
+        p.append(cylinder(0.04, 0.04, 0.03, 6, C.METAL).move(x, -0.85, z))
+        p.append(cylinder(0.025, 0.025, 0.12, 6, C.CREAM).move(x, -0.82, z))
+        p += _fire(x, -0.7, z, 0.2)
     return merge(*p), None
 
 

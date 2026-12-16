@@ -382,7 +382,7 @@ def roof_tile(mask8, profile="hip"):
                     tri = (tri[0], tri[2], tri[1])
                 F.append(tri); Cc.append(C.ROOF if q % 3 else C.ROOF_DARK)
     fascia = Mesh(V, F, Cc)
-    detail = _shingles(rows, H, PR["lip"], PR["back"], PR["style"]) + _ridge_beams(ridges, H, PR["ridge_r"])
+    detail = _shingles(rows, H, PR["lip"], PR["back"], PR["style"]) + _ridge_beams(ridges, H, PR["ridge_r"], PR["style"])
     return {"top": top, "rest": under + fascia, "detail": detail}
 
 
@@ -417,7 +417,7 @@ def _shingles(rows, H, lip=0.04, back=0.15, style="tile"):
     style: tile (beaver-tail, slightly pointed), round (East Asian), straw (ragged bundles).
     Tiles are cut at fixed world positions (L divides the 2 m cell), staggered per row, so
     neighbouring roof tiles continue the same pattern."""
-    L = {"tile": 0.25, "round": 0.2, "straw": 0.125}[style]
+    L = {"tile": 0.25, "round": 0.2, "straw": 0.2}[style]
     gap = {"tile": 0.014, "round": 0.02, "straw": 0.0}[style]
     V, F, Cc = [], [], []
 
@@ -476,9 +476,28 @@ def _hash01(key):
     return (h & 0xFFFFFF) / float(0xFFFFFF)
 
 
-def _ridge_beams(ridges, H, r=0.07):
-    """Square ridge/hip caps along convex roof creases."""
+def _ridge_beams(ridges, H, r=0.07, style="tile"):
+    """Square ridge/hip caps along convex roof creases (straw: bound bundles with crossed sticks)."""
     parts = []
+    if style == "straw":
+        for geom in ridges:
+            for ln in _lines(geom):
+                pts = densify(list(ln.coords), 0.22)
+                for k, (x, z) in enumerate(pts):
+                    h = H(x, z)
+                    q = _hash01((round(x, 2), round(z, 2)))
+                    parts.append(icosphere(r * (1.05 + 0.25 * q), 0, C.ROOF_DARK if k % 2 else C.ROOF).scale(1, 0.8, 1).move(x, h + r * 0.35, z))
+                for (x0, z0), (x1, z1) in zip(pts[:-1:2], pts[1::2]):
+                    xm, zm = (x0 + x1) / 2, (z0 + z1) / 2
+                    tx, tz = x1 - x0, z1 - z0
+                    L = math.hypot(tx, tz) or 1
+                    nx_, nz_ = -tz / L, tx / L
+                    hm = H(xm, zm) + r * 0.9
+                    for s_ in (-1, 1):                       # crossed ridge sticks ("Reiter")
+                        parts.append(_rod(np.array([xm - nx_ * 0.28, hm - 0.12, zm - nz_ * 0.28]) + s_ * np.array([tx, 0, tz]) / L * 0.06,
+                                          np.array([xm + nx_ * 0.1, hm + 0.14, zm + nz_ * 0.1]) - s_ * np.array([tx, 0, tz]) / L * 0.06,
+                                          0.018, C.TRIM_DARK, 4))
+        return merge(*parts) if parts else Mesh()
     for geom in ridges:
         for ln in _lines(geom):
             pts = densify(list(ln.coords), 0.6)

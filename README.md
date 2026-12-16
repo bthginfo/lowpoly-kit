@@ -217,6 +217,11 @@ room d hall             # Raum d bekommt ein anderes Thema
 # # # # # #             # # = massiv
 ```
 
+Weitere Ebenen folgen nach je einer weiteren `---`-Zeile (3 m höher, von unten nach oben).
+Eine Treppe hoch (`<`) führt in die Ebene darüber, dort entsteht automatisch das Treppenloch
+mit Geländer. Decken gibt es nur, wo darüber kein Raum liegt. Türen lassen sich zusätzlich
+fest auf eine Seite legen: `aS` ist Raum a mit Tür nach Süden.
+
 Der Auflöser setzt Böden (drei Varianten), Decken, Wände auf jeder Raumgrenze, Türen,
 Treppen und Pfeiler. Wände schauen mit der verzierten Seite in den Raum, gewählt wird nach
 festem Muster schlicht, Deko 1 oder Deko 2. Eine Türzelle bekommt Türen zu allen
@@ -234,6 +239,14 @@ Nachbarräumen. Grenzt sie an keinen anderen Raum, wird sie zum Ausgang. Python,
 | `cave` Höhle | Felsbrocken, Tropfsteine / leuchtende Kristalle / Leuchtpilze / Grubenstempel mit Laterne |
 | `sewer` Kanal | Backstein, Schleim / Abflussrohr mit Rinnsal / Leiter und Lampe / Gittertür |
 | `temple` Tempelgrab | Sandstein mit Glyphen und Fries / Statuennische / Pfeillöcher (Falle) / halb offene Steinplatte |
+
+**Häuser betreten:** `building_interior(bgrid, i, j)` (Python, JS `buildingInterior`, Rust
+`building_interior`) erzeugt aus einem Haus der Stadtkarte die passende Raumkarte: gleicher
+Grundriss, eine Ebene pro Geschoss, die Haustüren als Ausgänge, Treppen ins nächste Geschoss
+und das Thema passend zum Baustil (Fachwerk wird Stube, Orient wird Riad, Japan wird Washitsu,
+Moderne und Backstein werden Loft, Stein und Antike werden Halle). In der Vorschau: ein Haus
+in „Städte“ antippen, dann „Betreten“; die Räume werden automatisch eingerichtet, die
+Geschosse lassen sich einzeln ansehen.
 
 **Möbel** (`kit: furniture`): Bett, Doppelbett, Tisch mit Gedeck, Stuhl, Hocker, Schrank,
 Bücherregal, Vorratsregal, Truhe (zu/offen mit Gold), Kamin mit Feuer, Küchenbank, Tresen,

@@ -25,5 +25,11 @@ fn main() {
             let r = |v: f32| (v * 1000.0).round() / 1000.0;
             println!("[\"B\",\"{}\",[{},{},{}],{},\"{}\"]", p.id, r(p.pos[0]), r(p.pos[1]), r(p.pos[2]), p.rot, p.style);
         }
+        let bg = bevy_lowpoly_kit::parse_buildings(&map);
+        for (i, j) in bevy_lowpoly_kit::interior_components(&bg) {
+            if let Some((text, (di, dj))) = bevy_lowpoly_kit::building_interior(&bg, i, j, &catalog.styles) {
+                println!("[\"I\",{},{},{},{},{}]", i, j, serde_json::to_string(&text).unwrap(), di, dj);
+            }
+        }
     }
 }

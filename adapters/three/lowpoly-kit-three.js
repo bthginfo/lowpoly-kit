@@ -11,9 +11,9 @@
 //   scene.add(await kit.buildRooms(roomMapText));               // interiors and dungeons
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { parseTerrain, resolveTerrain, parseBuildings, resolveBuildings, parseRooms, resolveRooms } from './lowpoly-kit-terrain.js';
+import { parseTerrain, resolveTerrain, parseBuildings, resolveBuildings, parseRooms, resolveRooms, buildingInterior, interiorComponents } from './lowpoly-kit-terrain.js';
 
-export { parseTerrain, resolveTerrain, parseBuildings, resolveBuildings, parseRooms, resolveRooms };
+export { parseTerrain, resolveTerrain, parseBuildings, resolveBuildings, parseRooms, resolveRooms, buildingInterior, interiorComponents };
 
 const LIQUID_DEFAULT = { alpha: 0.72, roughness: 0.15, emissive: 0 };
 

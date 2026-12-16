@@ -246,69 +246,168 @@ const FLOOR_VARIANT = ['a', 'a', 'a', 'b', 'a', 'c', 'a', 'b', 'a', 'a'];
 const isAlpha = c => /[a-zA-Z]/.test(c);
 
 export function parseRooms(text) {
-  const k = text.indexOf('---');
-  const head = k < 0 ? '' : text.slice(0, k), body = k < 0 ? text : text.slice(k + 3);
+  const chunks = [[]];
+  for (const ln of text.split('\n')) {
+    if (ln.trim() === '---') chunks.push([]); else chunks[chunks.length - 1].push(ln);
+  }
+  const head = chunks.length > 1 ? chunks[0] : [], bodies = chunks.length > 1 ? chunks.slice(1) : chunks;
   let def = 'crypt'; const themes = {};
-  for (const ln of head.split('\n')) {
+  for (const ln of head) {
     const w = ln.trim().split(/\s+/);
     if (w.length === 2 && w[0] === 'theme') def = w[1];
     else if (w.length === 3 && w[0] === 'room') themes[w[1]] = w[2];
   }
-  const grid = body.replace(/^\n+|\n+$/g, '').split('\n').filter(l => l.trim()).map(l => l.trim().split(/\s+/).map(t => {
+  const levels = bodies.map(body => body.filter(l => l.trim()).map(l => l.trim().split(/\s+/).map(t => {
     const c = t[0];
     if (!isAlpha(c)) return null;
-    return [c.toLowerCase(), c !== c.toLowerCase(), t.length > 1 && ROOM_FEATURES[t[1]] ? t[1] : ''];
-  }));
-  return [def, themes, grid];
+    const rest = t.slice(1);
+    const feat = [...rest].find(ch => ROOM_FEATURES[ch]) ?? '';
+    const sides = ORDER.filter(d => rest.includes(d)).join('');
+    return [c.toLowerCase(), c !== c.toLowerCase(), feat, sides];
+  })));
+  return [def, themes, levels];
 }
 
-export function resolveRooms([def, themes, grid], catalog) {
-  const TS = catalog.terrain.conventions.tile_size, H = grid.length;
-  const cell = (i, j) => (j >= 0 && j < H && i >= 0 && i < grid[j].length) ? grid[j][i] : null;
-  const themeOf = c => themes[c[0]] ?? def;
-  const doors = new Set(), key = (i, j, d) => `${i},${j},${d}`;
-  for (let j = 0; j < H; j++) for (let i = 0; i < grid[j].length; i++) {
-    const c = cell(i, j);
-    if (!c || !c[1]) continue;
-    let other = ORDER.filter(d => { const n = cell(i + DIRS[d][0], j + DIRS[d][1]); return n && n[0] !== c[0]; });
-    if (!other.length) other = ORDER.filter(d => !cell(i + DIRS[d][0], j + DIRS[d][1])).slice(0, 1);
-    for (const d of other) { doors.add(key(i, j, d)); doors.add(key(i + DIRS[d][0], j + DIRS[d][1], OPP[d])); }
-  }
-  const out = [], pillars = new Map();
-  for (let j = 0; j < H; j++) for (let i = 0; i < grid[j].length; i++) {
-    const c = cell(i, j);
-    if (!c) continue;
-    const th = themeOf(c), cx = i * TS, cz = j * TS, feat = ROOM_FEATURES[c[2]];
-    let rot = 0, fid;
-    if (feat === 'stairs_down' || feat === 'stairs_up') {
-      const solid = ORDER.filter(d => !cell(i + DIRS[d][0], j + DIRS[d][1]));
-      rot = solid.length ? EDGE_ROT[solid[0]] : 0; fid = `room_${th}_${feat}`;
-    } else if (feat === 'floor_water') {
-      const n = cell(i, j - 1), s = cell(i, j + 1);
-      rot = ((n && n[2] === '~') || (s && s[2] === '~')) ? 0 : 1; fid = `room_${th}_floor_water`;
-    } else if (feat === 'floor_trap') fid = `room_${th}_floor_trap`;
-    else { fid = `room_${th}_floor_${FLOOR_VARIANT[hash4(i, j, 0, 0)]}`; rot = (i * 3 + j * 5) % 4; }
-    out.push({ id: fid, pos: [cx, 0, cz], rot, theme: th });
-    out.push({ id: `room_${th}_ceiling`, pos: [cx, 0, cz], rot: 0, theme: th });
-    ORDER.forEach((d, si) => {
-      const [dx, dz] = DIRS[d], n = cell(i + dx, j + dz);
-      if (n && n[0] === c[0]) return;
-      if (n && n[0] < c[0]) return;
-      let kind;
-      if (doors.has(key(i, j, d))) kind = 'door';
-      else { const h = hash4(i, j, si, 1); kind = h < 6 ? 'plain' : h < 8 ? 'deco1' : 'deco2'; }
-      out.push({ id: `room_${th}_wall_${kind}`, pos: [cx + dx * TS / 2, 0, cz + dz * TS / 2], rot: EDGE_ROT[d], theme: th });
-      const [tx, tz] = [-dz, dx];
-      for (const sg of [-1, 1]) {
-        const pk = `${2 * i + dx + sg * tx},${2 * j + dz + sg * tz}`;
-        if (!pillars.has(pk)) pillars.set(pk, th);
+export function resolveRooms([def, themes, levels], catalog) {
+  const TS = catalog.terrain.conventions.tile_size, SH = 3;
+  const at = (k, i, j) => {
+    const g = levels[k];
+    return (g && j >= 0 && j < g.length && i >= 0 && i < g[j].length) ? g[j][i] : null;
+  };
+  const solidFirst = (k, i, j) => ORDER.find(d => !at(k, i + DIRS[d][0], j + DIRS[d][1]));
+  const out = [];
+  levels.forEach((grid, k) => {
+    const y = k * SH, cell = (i, j) => at(k, i, j);
+    const doors = new Set(), key = (i, j, d) => `${i},${j},${d}`;
+    for (let j = 0; j < grid.length; j++) for (let i = 0; i < grid[j].length; i++) {
+      const c = cell(i, j);
+      if (!c) continue;
+      const sides = [...c[3]];
+      if (c[1]) {
+        let other = ORDER.filter(d => { const n = cell(i + DIRS[d][0], j + DIRS[d][1]); return n && n[0] !== c[0]; });
+        if (!other.length && !sides.length) other = ORDER.filter(d => !cell(i + DIRS[d][0], j + DIRS[d][1])).slice(0, 1);
+        sides.push(...other);
       }
-    });
-  }
-  const keys = [...pillars.keys()].map(k => k.split(',').map(Number)).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-  for (const [vx, vz] of keys) {
-    const th = pillars.get(`${vx},${vz}`);
-    out.push({ id: `room_${th}_pillar`, pos: [vx * TS / 2, 0, vz * TS / 2], rot: 0, theme: th });
-  }
+      for (const d of sides) { doors.add(key(i, j, d)); doors.add(key(i + DIRS[d][0], j + DIRS[d][1], OPP[d])); }
+    }
+    const pillars = new Map();
+    for (let j = 0; j < grid.length; j++) for (let i = 0; i < grid[j].length; i++) {
+      const c = cell(i, j);
+      if (!c) continue;
+      const th = themes[c[0]] ?? def, cx = i * TS, cz = j * TS, feat = ROOM_FEATURES[c[2]];
+      const below = at(k - 1, i, j);
+      let rot = 0, fid;
+      if (below && below[2] === '<') { const sd = solidFirst(k - 1, i, j); fid = `room_${th}_floor_hole`; rot = sd ? EDGE_ROT[sd] : 0; }
+      else if (feat === 'stairs_down' || feat === 'stairs_up') { const sd = solidFirst(k, i, j); rot = sd ? EDGE_ROT[sd] : 0; fid = `room_${th}_${feat}`; }
+      else if (feat === 'floor_water') {
+        const n = cell(i, j - 1), s = cell(i, j + 1);
+        rot = ((n && n[2] === '~') || (s && s[2] === '~')) ? 0 : 1; fid = `room_${th}_floor_water`;
+      } else if (feat === 'floor_trap') fid = `room_${th}_floor_trap`;
+      else { fid = `room_${th}_floor_${FLOOR_VARIANT[hash4(i, j, k, 0)]}`; rot = (i * 3 + j * 5 + k) % 4; }
+      out.push({ id: fid, pos: [cx, y, cz], rot, theme: th });
+      if (!at(k + 1, i, j)) out.push({ id: `room_${th}_ceiling`, pos: [cx, y, cz], rot: 0, theme: th });
+      ORDER.forEach((d, si) => {
+        const [dx, dz] = DIRS[d], n = cell(i + dx, j + dz);
+        if (n && n[0] === c[0]) return;
+        if (n && n[0] < c[0]) return;
+        let kind;
+        if (doors.has(key(i, j, d))) kind = 'door';
+        else { const h = hash4(i, j, si, 1 + k); kind = h < 6 ? 'plain' : h < 8 ? 'deco1' : 'deco2'; }
+        out.push({ id: `room_${th}_wall_${kind}`, pos: [cx + dx * TS / 2, y, cz + dz * TS / 2], rot: EDGE_ROT[d], theme: th });
+        const [tx, tz] = [-dz, dx];
+        for (const sg of [-1, 1]) {
+          const pk = `${2 * i + dx + sg * tx},${2 * j + dz + sg * tz}`;
+          if (!pillars.has(pk)) pillars.set(pk, th);
+        }
+      });
+    }
+    const keys = [...pillars.keys()].map(q => q.split(',').map(Number)).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    for (const [vx, vz] of keys) {
+      const th = pillars.get(`${vx},${vz}`);
+      out.push({ id: `room_${th}_pillar`, pos: [vx * TS / 2, y, vz * TS / 2], rot: 0, theme: th });
+    }
+  });
   return out;
+}
+
+// ------------------------------------------------------- entering buildings
+/** Room map text for the house containing building cell (i0, j0) of a town map: same footprint,
+ *  one level per storey, the building's doors as exits, stairs to upper storeys.
+ *  -> { text, offset: [di, dj] } (cell offset of the room map's column/row 0) or null. */
+export function buildingInterior(bgrid, i0, j0, catalog) {
+  const styles = Object.fromEntries(Object.entries(catalog.styles).map(([k, v]) => [v.letter, k]));
+  const H = bgrid.length, W = bgrid[0].length;
+  const bld = (i, j) => { const c = (i >= 0 && i < W && j >= 0 && j < H) ? bgrid[j][i] : null; return c && c[0] === 'b' && !c[3].includes('x') ? c : null; };
+  const start = bld(i0, j0);
+  if (!start) return null;
+  const st = start[2], comp = new Set(), K = (i, j) => `${i},${j}`, todo = [[i0, j0]];
+  while (todo.length) {
+    const [i, j] = todo.pop();
+    if (comp.has(K(i, j))) continue;
+    comp.add(K(i, j));
+    for (const d of ORDER) { const n = [i + DIRS[d][0], j + DIRS[d][1]], c = bld(...n); if (c && c[2] === st && !comp.has(K(...n))) todo.push(n); }
+  }
+  const cells0 = [...comp].map(q => q.split(',').map(Number));
+  const ia = Math.min(...cells0.map(c => c[0])) - 1, ib = Math.max(...cells0.map(c => c[0])) + 1;
+  const ja = Math.min(...cells0.map(c => c[1])) - 1, jb = Math.max(...cells0.map(c => c[1])) + 1;
+  const theme = catalog.styles[styles[st]].interior ?? 'cozy';
+  const top = Math.max(...cells0.map(([i, j]) => bld(i, j)[1]));
+  const hasDoor = cells0.some(([i, j]) => ORDER.some(d => bld(i, j)[3].includes(d)));
+  const rowMajor = (a, b) => a[1] - b[1] || a[0] - b[0];
+  const first = [...cells0].sort(rowMajor)[0];
+  const levels = []; let prev = null;
+  for (let k = 0; k < top; k++) {
+    const cells = new Set(cells0.filter(([i, j]) => bld(i, j)[1] > k).map(c => K(...c)));
+    const up = cells0.filter(([i, j]) => bld(i, j)[1] > k + 1).sort(rowMajor);
+    let stairs = null;
+    if (up.length) {
+      const solids = c => ORDER.filter(d => !cells.has(K(c[0] + DIRS[d][0], c[1] + DIRS[d][1]))).length;
+      let cand = up.filter(c => !(prev && c[0] === prev[0] && c[1] === prev[1]) && !(k === 0 && ORDER.some(d => bld(...c)[3].includes(d))));
+      const walled = cand.filter(c => solids(c) > 0);
+      if (walled.length) cand = walled;
+      for (const c of cand) if (!stairs || solids(c) > solids(stairs)) stairs = c;    // first best in row-major order
+    }
+    const rows = [];
+    for (let j = ja; j <= jb; j++) {
+      const row = [];
+      for (let i = ia; i <= ib; i++) {
+        if (!cells.has(K(i, j))) { row.push('#'); continue; }
+        let tok = 'a';
+        if (stairs && stairs[0] === i && stairs[1] === j) tok += '<';
+        if (k === 0) {
+          let sides = ORDER.filter(d => bld(i, j)[3].includes(d)).join('');
+          if (!hasDoor && i === first[0] && j === first[1]) sides = ORDER.find(d => !cells.has(K(i + DIRS[d][0], j + DIRS[d][1])));
+          tok += sides;
+        }
+        row.push(tok);
+      }
+      rows.push(row.join(' '));
+    }
+    levels.push(rows.join('\n'));
+    prev = stairs;
+  }
+  return { text: `theme ${theme}\n` + levels.map(l => '---\n' + l + '\n').join(''), offset: [ia, ja] };
+}
+
+/** First cell (row-major) of every house (same-style component of intact building cells). */
+export function interiorComponents(bgrid) {
+  const H = bgrid.length, W = bgrid[0].length, seen = new Set(), firsts = [];
+  for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
+    const c = bgrid[j][i];
+    if (!c || c[0] !== 'b' || c[3].includes('x') || seen.has(`${i},${j}`)) continue;
+    firsts.push([i, j]);
+    const todo = [[i, j]];
+    while (todo.length) {
+      const [a, b] = todo.pop();
+      if (seen.has(`${a},${b}`)) continue;
+      seen.add(`${a},${b}`);
+      for (const d of ORDER) {
+        const n = [a + DIRS[d][0], b + DIRS[d][1]];
+        if (n[0] < 0 || n[0] >= W || n[1] < 0 || n[1] >= H) continue;
+        const cc = bgrid[n[1]][n[0]];
+        if (cc && cc[0] === 'b' && !cc[3].includes('x') && cc[2] === c[2]) todo.push(n);
+      }
+    }
+  }
+  return firsts;
 }

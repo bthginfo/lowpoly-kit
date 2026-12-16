@@ -194,6 +194,10 @@ STYLES = {
         "cloth": "#a8322d", "water": "#3f8a8f"}},
 }
 
+# Interior theme (room kit) used when a building of a family is entered.
+INTERIOR_BY_FAMILY = {"timber": "cozy", "masonry": "hall", "log": "cozy", "plaster": "riad", "oriental": "riad",
+                      "asian": "washitsu", "classical": "hall", "brick": "loft", "modern": "loft", "bamboo": "cozy"}
+
 # Liquid material per biome (the "water" material of water tiles).
 LIQUID_DEFAULT = {"alpha": 0.72, "roughness": 0.15, "emissive": 0.0}
 

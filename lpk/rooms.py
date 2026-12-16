@@ -412,26 +412,62 @@ def _wall_sewer(kind, ops, rng):
     return p
 
 
+def _glyph(kind, x, y, s, z, col):
+    """One carved hieroglyph-like sign, about s x s, lower-left at (x, y)."""
+    d = 0.008
+    out = []
+    if kind == "eye":
+        out.append(prism([(x, y + s * 0.5), (x + s * 0.5, y + s * 0.75), (x + s, y + s * 0.5), (x + s * 0.5, y + s * 0.28)], z - d, z, col))
+        out.append(cylinder(s * 0.12, s * 0.12, d * 1.5, 6, C.TRIM_DARK).rot("x", -90).move(x + s * 0.5, y + s * 0.52, z - d))
+        out.append(beam(x + s * 0.45, y + s * 0.3, x + s * 0.35, y, s * 0.08, d, z - d / 2, col))
+    elif kind == "ankh":
+        out.append(slab(x + s * 0.42, x + s * 0.58, y, y + s * 0.6, z - d, z, col))
+        out.append(slab(x + s * 0.15, x + s * 0.85, y + s * 0.5, y + s * 0.62, z - d, z, col))
+        for k in range(6):
+            a0, a1 = 2 * math.pi * k / 6, 2 * math.pi * (k + 1) / 6
+            out.append(beam(x + s * 0.5 + math.cos(a0) * s * 0.17, y + s * 0.8 + math.sin(a0) * s * 0.17,
+                            x + s * 0.5 + math.cos(a1) * s * 0.17, y + s * 0.8 + math.sin(a1) * s * 0.17, s * 0.08, d, z - d / 2, col))
+    elif kind == "bird":
+        out.append(prism([(x + s * 0.15, y + s * 0.25), (x + s * 0.75, y + s * 0.3), (x + s * 0.6, y + s * 0.65), (x + s * 0.3, y + s * 0.6)], z - d, z, col))
+        out.append(prism([(x + s * 0.6, y + s * 0.62), (x + s * 0.85, y + s * 0.85), (x + s * 0.95, y + s * 0.75)], z - d, z, col))
+        out.append(slab(x + s * 0.35, x + s * 0.42, y, y + s * 0.28, z - d, z, col))
+        out.append(slab(x + s * 0.5, x + s * 0.57, y, y + s * 0.3, z - d, z, col))
+    elif kind == "water":
+        for k in range(4):
+            out.append(beam(x + s * k * 0.25, y + s * 0.4, x + s * (k + 0.5) * 0.25, y + s * 0.6, s * 0.07, d, z - d / 2, col))
+            out.append(beam(x + s * (k + 0.5) * 0.25, y + s * 0.6, x + s * (k + 1) * 0.25, y + s * 0.4, s * 0.07, d, z - d / 2, col))
+    elif kind == "reed":
+        out.append(slab(x + s * 0.45, x + s * 0.55, y, y + s * 0.85, z - d, z, col))
+        out.append(prism([(x + s * 0.55, y + s * 0.85), (x + s * 0.85, y + s), (x + s * 0.55, y + s * 0.65)], z - d, z, col))
+    else:                                                       # sun disc with rays
+        out.append(cylinder(s * 0.25, s * 0.25, d, 8, col).rot("x", -90).move(x + s * 0.5, y + s * 0.55, z - d))
+        for k in range(5):
+            a = math.pi * (0.1 + 0.8 * k / 4)
+            out.append(beam(x + s * 0.5 + math.cos(a) * s * 0.32, y + s * 0.55 + math.sin(a) * s * 0.32,
+                            x + s * 0.5 + math.cos(a) * s * 0.48, y + s * 0.55 + math.sin(a) * s * 0.48, s * 0.06, d, z - d / 2, col))
+    return out
+
+
 def _glyphs(p, x0, x1, y0, y1, z, rng, color):
-    for y in np.arange(y0, y1 - 0.12, 0.22):
-        p.append(slab(x0 - 0.04, x1 + 0.04, y - 0.035, y - 0.025, z - 0.004, z, color))     # register lines
-        x = x0
-        while x < x1 - 0.1:
-            w = rng.uniform(0.06, 0.12)
-            if rng.random() < 0.35:
-                x += w + 0.08
-                continue
-            kind = int(rng.integers(4))
-            if kind == 0:
-                p.append(slab(x, x + w, y, y + 0.12, z - 0.006, z, color))
-            elif kind == 1:
-                p.append(prism([(x, y), (x + w, y), (x + w / 2, y + 0.12)], z - 0.006, z, color))
-            elif kind == 2:
-                p.append(cylinder(w / 2, w / 2, 0.006, 6, color).rot("x", -90).move(x + w / 2, y + 0.06, z))
-            else:
-                p.append(slab(x + w / 2 - 0.01, x + w / 2 + 0.01, y, y + 0.12, z - 0.006, z, color))
-                p.append(slab(x, x + w, y + 0.09, y + 0.11, z - 0.006, z, color))
-            x += w + 0.05
+    """Relief panel: carved frame, columns of signs, one cartouche, a few painted signs."""
+    p += [slab(x0 - 0.05, x1 + 0.05, y0 - 0.05, y0, z - 0.012, z, C.TRIM_DARK), slab(x0 - 0.05, x1 + 0.05, y1, y1 + 0.05, z - 0.012, z, C.TRIM_DARK),
+          slab(x0 - 0.05, x0, y0, y1, z - 0.012, z, C.TRIM_DARK), slab(x1, x1 + 0.05, y0, y1, z - 0.012, z, C.TRIM_DARK)]
+    kinds = ("eye", "ankh", "bird", "water", "reed", "sun")
+    cols = int((x1 - x0) / 0.2)
+    s = 0.15
+    for c in range(cols):
+        cx = x0 + 0.03 + c * (x1 - x0) / cols
+        p.append(slab(cx + s + 0.02, cx + s + 0.03, y0 + 0.02, y1 - 0.02, z - 0.006, z, C.TRIM_DARK))      # column divider
+        if c == cols // 2:                                                    # royal cartouche
+            p.append(slab(cx - 0.01, cx + s + 0.01, y0 + 0.25, y1 - 0.25, z - 0.004, z, C.FLOWER_YELLOW))
+            p.append(slab(cx - 0.03, cx + s + 0.03, y0 + 0.22, y0 + 0.25, z - 0.01, z, C.TRIM_DARK))
+            for k, yy in enumerate(np.arange(y0 + 0.32, y1 - 0.4, 0.2)):
+                p += _glyph(kinds[(k * 2 + 1) % len(kinds)], cx + 0.01, yy, s * 0.85, z - 0.004, C.ACCENT)
+            continue
+        for yy in np.arange(y0 + 0.05, y1 - s, s + 0.06):
+            k = kinds[int(rng.integers(len(kinds)))]
+            painted = rng.random() < 0.2
+            p += _glyph(k, cx, yy, s, z, (C.ACCENT if rng.random() < 0.5 else C.CLOTH) if painted else color)
 
 
 def _wall_temple(kind, ops, rng):
@@ -444,7 +480,7 @@ def _wall_temple(kind, ops, rng):
         for x in np.arange(a + 0.05, b - 0.1, 0.16):
             p.append(prism([(x, H - 0.28), (x + 0.12, H - 0.28), (x + 0.06, H - 0.13)], F - 0.035, F - 0.03, C.FLOWER_YELLOW))
     if kind in ("plain", "deco2"):
-        _glyphs(p, -0.5, 0.5, 0.9, 2.2, F - 0.03, rng, C.TRIM_DARK if kind == "plain" else C.ACCENT)
+        _glyphs(p, -0.55, 0.55, 0.8, 2.3, F - 0.03, rng, C.TRIM_DARK)
     if kind == "deco1":                                                        # statue niche
         n = (-0.4, 0.4, 0.3, 2.3, False)
         p.append(fill(n, F - 0.06, F - 0.05, C.TRIM_DARK))
@@ -461,7 +497,7 @@ def _wall_temple(kind, ops, rng):
     elif kind == "door":                                                       # sliding stone slab, half open
         o = ops[0]
         p.append(slab(o[0] + 0.45, o[1] + 0.35, 0, o[3], -0.08, 0.08, C.DOOR))
-        _glyphs(p, o[0] + 0.5, o[1] + 0.3, 0.4, 2.0, -0.08, rng, C.TRIM_DARK)
+        _glyphs(p, o[0] + 0.55, o[1] + 0.25, 0.5, 1.9, -0.08, rng, C.TRIM_DARK)
         p += [slab(o[0] - 0.15, o[0], 0, o[3] + 0.2, F - 0.06, F + 0.02, C.TRIM), slab(o[1], o[1] + 0.15, 0, o[3] + 0.2, F - 0.06, F + 0.02, C.TRIM),
               slab(o[0] - 0.2, o[1] + 0.2, o[3], o[3] + 0.3, F - 0.1, F + 0.02, C.TRIM)]
         p.append(icosphere(0.1, 1, C.FLOWER_YELLOW).scale(1.6, 1, 0.3).move(0, o[3] + 0.15, F - 0.11))
@@ -711,6 +747,33 @@ def room_floor_water(theme, seed=0):
     for _ in range(3):
         p.append(icosphere(0.05, 0, C.ACCENT).scale(1.4, 0.3, 1).move(rng.uniform(-0.3, 0.3), -0.22, rng.uniform(-0.9, 0.9)))
     return merge(*p), water
+
+
+def room_floor_hole(theme, seed=0):
+    """Floor of the level above a stairs-up tile (same rotation): the opening over the steps
+    with a railing on both sides and at the +Z end."""
+    base = room_floor(theme, "a", seed)
+    cen = base.v[base.f].mean(1)
+    sel = np.abs(cen[:, 0]) > 0.66
+    p = [Mesh(base.v, base.f[sel], base.c[sel])]
+    edge = C.TRIM if theme not in ("cave",) else C.WALL
+    for s_ in (-1, 1):
+        p.append(slab(s_ * 0.66 - 0.03, s_ * 0.66 + 0.03, -0.25, 0.0, -1, 1, edge))
+    p.append(slab(-0.66, 0.66, -0.25, 0.0, 0.92, 0.98, edge))
+    rail = C.METAL if theme in ("loft", "sewer") else (C.TRIM_DARK if theme not in ("crypt", "cave", "temple", "hall") else C.TRIM)
+    if theme in ("crypt", "cave", "temple", "hall"):                         # low stone parapet
+        for s_ in (-1, 1):
+            p.append(slab(s_ * 0.7 - 0.05, s_ * 0.7 + 0.05, 0.0, 0.5, -0.9, 0.95, rail))
+        p.append(slab(-0.75, 0.75, 0.0, 0.5, 0.92, 1.0, rail))
+    else:
+        for s_ in (-1, 1):
+            for z in np.arange(-0.85, 0.96, 0.3):
+                p.append(slab(s_ * 0.7 - 0.02, s_ * 0.7 + 0.02, 0.0, 0.9, z - 0.02, z + 0.02, rail))
+            p.append(slab(s_ * 0.7 - 0.035, s_ * 0.7 + 0.035, 0.88, 0.94, -0.9, 0.97, rail))
+        for x in np.arange(-0.55, 0.6, 0.27):
+            p.append(slab(x - 0.02, x + 0.02, 0.0, 0.9, 0.93, 0.97, rail))
+        p.append(slab(-0.72, 0.72, 0.88, 0.94, 0.92, 0.99, rail))
+    return merge(*p)
 
 
 def room_floor_trap(theme, seed=0):

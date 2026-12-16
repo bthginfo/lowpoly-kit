@@ -37,7 +37,7 @@ def _faces(meshes):
     return np.vstack(V), np.vstack(F), np.concatenate(Cc)
 
 
-def snow_layer(meshes, min_ny=0.42, t=0.075, seam=None, min_area=0.0015):
+def snow_layer(meshes, min_ny=0.42, t=0.075, seam=None, min_area=0.0015, min_island=0.03):
     """seam(p0, p1) -> True for edges that continue in a neighbouring tile (kept at full height,
     no skirt), e.g. edges on a roof tile's cell border."""
     V, F, _ = _faces(meshes)
@@ -60,6 +60,24 @@ def snow_layer(meshes, min_ny=0.42, t=0.075, seam=None, min_area=0.0015):
             key[k] = len(W); W.append(np.array(p, float))
         return key[k]
     faces = [tuple(wid(V[i]) for i in F[f]) for f in sel]
+    # drop tiny isolated islands (snow dots on knobs, nodes, studs)
+    parent = list(range(len(W)))
+    def find(a):
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]; a = parent[a]
+        return a
+    for a, b, c in faces:
+        for u, v in ((a, b), (b, c)):
+            ru, rv = find(u), find(v)
+            if ru != rv:
+                parent[ru] = rv
+    comp_area = {}
+    for (a, b, c), f in zip(faces, sel):
+        r = find(a); comp_area[r] = comp_area.get(r, 0.0) + area[f] * 0.5
+    keep = [k for k, (a, b, c) in enumerate(faces) if comp_area[find(a)] >= min_island]
+    faces = [faces[k] for k in keep]
+    if not faces:
+        return Mesh()
     # boundary edges
     ecount = {}
     for a, b, c in faces:

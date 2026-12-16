@@ -46,15 +46,17 @@
     <button data-mode="scene">Lager</button>
   </div>
 </div>
+<div class="chips" id="levels" style="position:fixed;left:12px;top:60px;display:none"></div>
 <div class="chips" id="kits" style="position:fixed;left:12px;top:60px;display:none;flex-wrap:wrap;max-width:calc(100% - 24px)"></div>
 <div class="info" id="info"><b>Tippe ein Modell an</b><span>Ziehen zum Drehen, zwei Finger zum Zoomen.</span></div>
 
 <script type="module">
 import * as THREE from 'three';
-import { loadKit, parseTerrain, parseBuildings, parseRooms } from './lowpoly-kit-three.js';
+import { loadKit, parseTerrain, parseBuildings, parseRooms, buildingInterior } from './lowpoly-kit-three.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
 const shot = new URLSearchParams(location.search);
+let mode = 'terrain';
 const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: shot.has('shot') });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
@@ -83,17 +85,26 @@ const ground = new THREE.Mesh(new THREE.CircleGeometry(90, 48),
   new THREE.MeshStandardMaterial({ color: '#a9bf86', roughness: 1 }));
 ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
 
-// Optional bundle for hosts that can't serve .glb: models.json is either {id: base64 GLB} or
-// {gz: base64(gzip(all GLBs)), index: {id: [offset, length]}}.
-const bundle = await fetch('models.json').then(r => r.ok ? r.json() : null).catch(() => null);
+// Optional bundles for hosts that can't serve .glb files:
+//   models_index.json {id: [chunk, offset, length]} + models_<chunk>.json {gz: base64(gzip(GLBs))}, loaded on demand
+//   (older single-file form: models.json {id: base64 GLB} or {gz, index}).
 const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+const gunzip = async b => new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
 let fetchGlb = null;
-if (bundle && bundle.gz) {
-  const stream = new Blob([b64(bundle.gz)]).stream().pipeThrough(new DecompressionStream('gzip'));
-  const all = new Uint8Array(await new Response(stream).arrayBuffer());
-  fetchGlb = async e => { const [o, n] = bundle.index[e.id]; return all.slice(o, o + n).buffer; };
-} else if (bundle) {
-  fetchGlb = async e => b64(bundle[e.id]).buffer;
+const chunkIndex = await fetch('models_index.json').then(r => r.ok ? r.json() : null).catch(() => null);
+if (chunkIndex) {
+  const chunks = new Map();
+  const chunk = name => {
+    if (!chunks.has(name)) chunks.set(name, fetch(`models_${name}.json`).then(r => r.json()).then(j => gunzip(b64(j.gz))));
+    return chunks.get(name);
+  };
+  fetchGlb = async e => { const [c, o, n] = chunkIndex[e.id]; return (await chunk(c)).slice(o, o + n).buffer; };
+} else {
+  const bundle = await fetch('models.json').then(r => r.ok ? r.json() : null).catch(() => null);
+  if (bundle && bundle.gz) {
+    const all = await gunzip(b64(bundle.gz));
+    fetchGlb = async e => { const [o, n] = bundle.index[e.id]; return all.slice(o, o + n).buffer; };
+  } else if (bundle) fetchGlb = async e => b64(bundle[e.id]).buffer;
 }
 const kit = await loadKit('./', fetchGlb ? { fetchGlb } : {});
 const catalog = kit.catalog;
@@ -158,6 +169,7 @@ async function buildWorld(mapUrl, decor, chimneys) {
   const W = grid[0].length, H = grid.length;
   world.position.sub(new THREE.Vector3((W - 1) * TS / 2, 0, (H - 1) * TS / 2));
   world.userData.size = Math.max(W, H) * TS;
+  world.userData.bgrid = bgrid;
   return world;
 }
 
@@ -269,10 +281,52 @@ const DUNGEON_DECOR = [
   ['gargoyle', 10, 6, 0, -0.2, 0], ['gargoyle', 15, 6, 0, -0.2, 0], ['altar', 14, 10, 0, 0, 0], ['brazier', 12, 10, 0, 0.2, 0], ['brazier', 15, 9, 0, 0, 0],
   ['chest_open', 14, 7, 0, 0, 0], ['gold_pile', 16, 8, 0, 0, 0], ['cage', 10, 9, 0, 0, 0], ['skull', 12, 9, 0.3, 0, 0], ['bone_pile', 13, 9, 0, 0, 0],
 ];
-async function buildRoomWorld(url, decor) {
-  const text = await (await fetch(url)).text();
+// automatic furnishing of an entered house: per theme, ground floor and upper floors
+const FURNISH = {
+  cozy: [['fireplace', 'table', 'shelf_jars', 'kitchen_counter', 'barrel_a', 'chest', 'rug_round'], ['bed', 'wardrobe', 'chest', 'bookshelf', 'rug_round', 'potted_plant']],
+  hall: [['table', 'armor_stand', 'bookshelf', 'candelabra', 'chest', 'armor_stand'], ['bed_double', 'wardrobe', 'desk', 'chest', 'candelabra']],
+  riad: [['majlis', 'hookah', 'potted_plant', 'rug_round'], ['bed', 'rug_round', 'potted_plant', 'chest']],
+  washitsu: [['chabudai', 'folding_screen', 'potted_plant'], ['futon', 'folding_screen', 'chabudai']],
+  loft: [['sofa', 'coffee_table', 'fridge', 'kitchen_counter', 'floor_lamp', 'potted_plant'], ['bed_double', 'desk', 'bookshelf', 'bathtub', 'floor_lamp']],
+};
+const WALL_ITEMS = new Set(['fireplace', 'shelf_jars', 'kitchen_counter', 'bookshelf', 'wardrobe', 'armor_stand', 'bed', 'bed_double', 'desk', 'fridge', 'majlis', 'folding_screen', 'sofa', 'bar_counter']);
+const DIRV = { N: [0, -1], E: [1, 0], S: [0, 1], W: [-1, 0] }, QROT = { N: 0, W: 1, S: 2, E: 3 };
+function furnishPlan([def, themes, levels]) {
+  const plan = [];
+  levels.forEach((grid, k) => {
+    const at = (kk, i, j) => (levels[kk] && levels[kk][j] && levels[kk][j][i]) || null;
+    let n = 0;
+    for (let j = 0; j < grid.length; j++) for (let i = 0; i < grid[j].length; i++) {
+      const c = grid[j][i];
+      if (!c || c[2] === '<' || (at(k - 1, i, j) && at(k - 1, i, j)[2] === '<')) continue;
+      const th = themes[c[0]] ?? def, list = (FURNISH[th] || FURNISH.cozy)[k === 0 ? 0 : 1];
+      const id = list[n++ % list.length];
+      const a = assetById[id]; if (!a) continue;
+      const free = Object.keys(DIRV).filter(d => !at(k, i + DIRV[d][0], j + DIRV[d][1]) && !c[3].includes(d));
+      let x = i * TS, z = j * TS, r = (i + j) % 4;
+      if (WALL_ITEMS.has(id) && free.length) {
+        const d = free[0], off = 0.8 + a.bounds.min[2];
+        x += DIRV[d][0] * off; z += DIRV[d][1] * off; r = QROT[d];
+      }
+      plan.push([id, x, k * 3, z, r, th]);
+      if (id === 'table') for (const s of [-1, 1]) plan.push(['chair', x + s * 0.65, k * 3, z, s < 0 ? 1 : 3, th]);
+    }
+  });
+  return plan;
+}
+
+async function buildRoomWorld(url, decor, textIn = null, furnish = false) {
+  const text = textIn ?? await (await fetch(url)).text();
   const world = await kit.buildRooms(text);
-  const [def, themes, grid] = parseRooms(text);
+  const parsed = parseRooms(text);
+  const [def, themes, levels] = parsed, grid = levels[0];
+  if (furnish) await Promise.all(furnishPlan(parsed).map(async ([id, x, y, z, r, th]) => {
+    const o = await kit.spawn(id, { biome: th });
+    o.position.set(x, y, z); o.rotation.y = r * Math.PI / 2; o.userData.level = Math.round(y / 3);
+    world.add(o);
+  }));
+  world.children.forEach(o => { if (o.userData.level === undefined) o.userData.level = Math.round((o.userData.piece?.pos[1] ?? 0) / 3); });
+  world.userData.levels = levels.length;
   await Promise.all(decor.map(async ([id, i, j, dx, dz, r, st, y]) => {
     if (!assetById[id]) return;
     const c = grid[j] && grid[j][i];
@@ -282,11 +336,41 @@ async function buildRoomWorld(url, decor) {
   }));
   const W = Math.max(...grid.map(r => r.length)), H = grid.length;
   world.position.sub(new THREE.Vector3((W - 1) * TS / 2, 0, (H - 1) * TS / 2));
-  world.userData.size = Math.max(W, H) * TS;
+  world.userData.size = Math.max(W, H, 5) * TS;
   return world;
 }
 
 const worlds = {};
+// entering a house of the town: room map from the building's footprint, furnished
+async function enterHouse(i, j) {
+  const town = worlds.towns;
+  const r = buildingInterior(town.userData.bgrid, i, j, catalog);
+  if (!r) return;
+  if (worlds.house) { scene.remove(worlds.house); }
+  worlds.house = await buildRoomWorld(null, [], r.text, true);
+  scene.add(worlds.house);
+  houseLevel = 0;
+  await setMode('house');
+}
+let houseLevel = 0;
+const levelBar = document.getElementById('levels');
+function showLevels() {
+  const w = worlds.house;
+  levelBar.innerHTML = '';
+  if (mode !== 'house' || !w) { levelBar.style.display = 'none'; return; }
+  levelBar.style.display = 'flex';
+  const back = document.createElement('button'); back.textContent = '← Stadt'; back.onclick = () => setMode('towns'); levelBar.append(back);
+  for (let k = 0; k < w.userData.levels; k++) {
+    const b = document.createElement('button'); b.textContent = k === 0 ? 'EG' : `${k}. OG`;
+    b.classList.toggle('on', k === houseLevel);
+    b.onclick = () => {
+      const dy = 3 * (k - houseLevel); houseLevel = k; showLevels();
+      camera.position.y += dy; controls.target.y += dy; controls.update(); requestRender();
+    };
+    levelBar.append(b);
+  }
+  w.children.forEach(o => { o.visible = o.userData.level <= houseLevel; });
+}
 async function getWorld(name) {
   if (!worlds[name]) {
     worlds[name] = name === 'interior' ? await buildRoomWorld(shot.get('rooms') || 'interior_map.txt', shot.has('rooms') ? [] : INTERIOR_DECOR)
@@ -354,7 +438,6 @@ async function layoutScene() {
   return 16;
 }
 
-let mode = 'terrain';
 async function setMode(m) {
   mode = m;
   document.querySelectorAll('#modes button').forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
@@ -362,14 +445,15 @@ async function setMode(m) {
   let span;
   for (const w of Object.values(worlds)) w.visible = false;
   shown.visible = false;
-  const indoor = mode === 'interior' || mode === 'dungeon';
+  const indoor = mode === 'interior' || mode === 'dungeon' || mode === 'house';
   hemi.intensity = mode === 'dungeon' ? 0.55 : 1.3; sun.intensity = mode === 'dungeon' ? 1.2 : 2.4;
   scene.background.set(mode === 'dungeon' ? '#1f2226' : '#dfe7f0'); scene.fog.color.copy(scene.background);
   if (mode === 'terrain' || mode === 'towns' || indoor) {
-    const w = await getWorld(mode);
+    const w = mode === 'house' ? worlds.house : await getWorld(mode);
     if (mode !== m) return;
     w.visible = true; span = w.userData.size;
-    if (indoor) { camera.position.set(span * 0.15, span * 0.85, span * 0.6); controls.target.set(0, 0, span * 0.05); }
+    if (mode === 'house') { camera.position.set(span * 0.12, 3 * houseLevel + span * 1.05, span * 0.5); controls.target.set(0, 3 * houseLevel, 0); }
+    else if (indoor) { camera.position.set(span * 0.15, span * 0.85, span * 0.6); controls.target.set(0, 0, span * 0.05); }
     else { camera.position.set(span * 0.45, span * 0.68, span * 0.9); controls.target.set(0, 0, span * 0.02); }
   } else {
     span = mode === 'scene' ? await layoutScene() : await layoutGrid();
@@ -383,6 +467,7 @@ async function setMode(m) {
   const k = Math.max(1, Math.sqrt(1.6 / camera.aspect));
   camera.position.sub(controls.target).multiplyScalar(k).add(controls.target);
   scene.fog.near = span * 1.6 * k; scene.fog.far = span * 3.4 * k;
+  showLevels();
   controls.update(); requestRender();
 }
 document.querySelectorAll('#modes button').forEach(b => b.onclick = () => setMode(b.dataset.mode));
@@ -403,8 +488,12 @@ renderer.domElement.addEventListener('pointerup', e => {
   const pal = o.userData.biome ? (catalog.biomes[o.userData.biome] || catalog.styles[o.userData.biome]) : null;
   const extra = pal ? ` · ${pal.name}${pal.epoch ? ' (' + pal.region + ', ' + pal.epoch + ')' : ''}` : '';
   const sz = a.bounds.max.map((v, i) => (v - a.bounds.min[i]).toFixed(1)).join(' × ');
+  const piece = o.userData.piece;
+  const canEnter = mode === 'towns' && piece && piece.cell && /^(bld_|roof_|dormer)/.test(piece.id) && !/_ruin/.test(piece.id);
   document.getElementById('info').innerHTML =
-    `<b>${a.name}</b><span>${a.triangles} Dreiecke · ${sz} m${extra}</span><br><code>${a.file}</code>`;
+    `<b>${a.name}</b><span>${a.triangles} Dreiecke · ${sz} m${extra}</span><br><code>${a.file}</code>` +
+    (canEnter ? '<br><button id="enter" style="margin-top:8px;border:0;border-radius:9px;padding:7px 12px;background:#22271f;color:#fff;font:inherit">Betreten</button>' : '');
+  if (canEnter) document.getElementById('enter').onclick = () => enterHouse(piece.cell[0], piece.cell[1]);
 });
 
 let pending = false;
@@ -428,7 +517,8 @@ for (const cw of Object.keys(catalog.palette.colorways)) {
   b.onclick = () => setColorway(cw); document.getElementById('colorways').append(b);
 }
 
-await setMode(shot.get('mode') || 'terrain');
+if (shot.has('enter')) { await getWorld('towns'); const [ei, ej] = shot.get('enter').split(',').map(Number); await enterHouse(ei, ej); if (shot.has('level')) { houseLevel = Number(shot.get('level')); showLevels(); } }
+else await setMode(shot.get('mode') || 'terrain');
 await setColorway(shot.get('cw') || 'summer');
 document.getElementById('loading').remove();
 if (shot.has('cam')) { const c = shot.get('cam').split(',').map(Number); camera.position.set(c[0], c[1], c[2]); controls.target.set(c[3] || 0, c[4] || 0, c[5] || 0); }
