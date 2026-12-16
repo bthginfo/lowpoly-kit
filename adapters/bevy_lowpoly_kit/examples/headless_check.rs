@@ -1,0 +1,104 @@
+//! CI check: loads every catalog asset in Bevy (no window), verifies colliders and
+//! that switching the colorway swaps the palette on every kit material.
+//!
+//! cargo run --release --example headless_check -- ../../dist
+use std::time::Duration;
+
+use bevy::app::ScheduleRunnerPlugin;
+use bevy::prelude::*;
+use bevy_lowpoly_kit::*;
+
+#[derive(Resource, Default)]
+struct Check {
+    spawned: bool,
+    frames: u32,
+    switched_at: Option<u32>,
+}
+
+fn main() -> AppExit {
+    let dist = std::env::args().nth(1).unwrap_or_else(|| "../../dist".into());
+    let dist = std::fs::canonicalize(&dist).expect("dist folder not found (run build.py first)");
+    App::new()
+        .add_plugins(
+            DefaultPlugins
+                .set(AssetPlugin { file_path: dist.to_string_lossy().into(), ..default() })
+                .set(WindowPlugin {
+                    primary_window: None,
+                    exit_condition: bevy::window::ExitCondition::DontExit,
+                    ..default()
+                }),
+        )
+        .add_plugins(ScheduleRunnerPlugin::run_loop(Duration::from_millis(2)))
+        .add_plugins(LowpolyKitPlugin::new("catalog.json"))
+        .init_resource::<Check>()
+        .add_systems(Update, run_check)
+        .run()
+}
+
+fn run_check(
+    mut commands: Commands,
+    mut check: ResMut<Check>,
+    kit: Option<Res<Kit>>,
+    catalogs: Res<Assets<KitCatalog>>,
+    server: Res<AssetServer>,
+    materials: Res<Assets<StandardMaterial>>,
+    assets: Query<(&KitAsset, Option<&ColliderInfo>, Has<KitReady>)>,
+    mats: Query<&MeshMaterial3d<StandardMaterial>>,
+    mut colorway: ResMut<Colorway>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    check.frames += 1;
+    if check.frames > 3000 {
+        error!("timeout: not all assets became ready");
+        exit.write(AppExit::error());
+        return;
+    }
+    let Some(kit) = kit else { return };
+    let Some(catalog) = catalogs.get(&kit.catalog) else { return };
+
+    if !check.spawned {
+        for (i, a) in catalog.assets.iter().enumerate() {
+            let (x, z) = ((i % 5) as f32 * 3.0, (i / 5) as f32 * 3.0);
+            commands.spawn((KitAsset::new(a.id.clone()), Transform::from_xyz(x, 0.0, z)));
+        }
+        check.spawned = true;
+        return;
+    }
+
+    let total = assets.iter().count();
+    let ready = assets.iter().filter(|(_, _, r)| *r).count();
+    if total == 0 || ready < total {
+        return;
+    }
+
+    let palette_paths = || -> Vec<String> {
+        mats.iter()
+            .filter_map(|m| palette_of(&materials, m.0.id()))
+            .filter_map(|h| server.get_path(h.id()).map(|p| p.to_string()))
+            .collect()
+    };
+
+    match check.switched_at {
+        None => {
+            // colliders must match the catalog exactly
+            for (asset, collider, _) in &assets {
+                let entry = catalog.get(&asset.0).expect("asset in catalog");
+                assert_eq!(entry.collider.as_ref(), collider, "collider mismatch for {}", asset.0);
+            }
+            let paths = palette_paths();
+            assert!(!paths.is_empty(), "no kit materials found");
+            assert!(paths.iter().all(|p| p.ends_with("summer.png")), "expected summer palette: {paths:?}");
+            info!("{ready}/{total} assets ready, {} materials on summer palette", paths.len());
+            colorway.0 = "autumn".into();
+            check.switched_at = Some(check.frames);
+        }
+        Some(f) if check.frames > f + 2 => {
+            let paths = palette_paths();
+            assert!(paths.iter().all(|p| p.ends_with("autumn.png")), "expected autumn palette: {paths:?}");
+            info!("colorway switch ok: {} materials now on autumn palette", paths.len());
+            println!("HEADLESS CHECK PASSED: {total} assets, {} materials", paths.len());
+            exit.write(AppExit::Success);
+        }
+        _ => {}
+    }
+}

@@ -1,0 +1,70 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: write  # nur für Releases auf Tags
+
+jobs:
+  assets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+
+      - name: Build
+        run: python build.py
+
+      - name: Reproduzierbar? (zweiter Build muss identisch sein)
+        run: |
+          (cd dist && find . -type f -print0 | sort -z | xargs -0 sha256sum) > /tmp/a.txt
+          python build.py > /dev/null
+          (cd dist && find . -type f -print0 | sort -z | xargs -0 sha256sum) > /tmp/b.txt
+          diff /tmp/a.txt /tmp/b.txt
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - name: glTF-Validator (Khronos)
+        run: npm run validate
+
+      # Keine upload-artifact-Schritte: die zählen gegen den Actions-Speicher.
+      # Release-Assets zählen nicht dagegen.
+      - name: Release (nur bei Tag v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist && zip -qr ../lowpoly-kit-${GITHUB_REF_NAME}.zip . && cd ..
+          gh release create "$GITHUB_REF_NAME" "lowpoly-kit-${GITHUB_REF_NAME}.zip" dist/catalog.json \
+            --title "$GITHUB_REF_NAME" --generate-notes
+
+  bevy:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: adapters/bevy_lowpoly_kit
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r ../../requirements.txt && python ../../build.py > /dev/null
+      - name: Software-Vulkan (lavapipe), CI-Runner haben keine GPU
+        run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers
+      - uses: dtolnay/rust-toolchain@1.97.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: adapters/bevy_lowpoly_kit
+      - name: Headless-Test (lädt alle Modelle, prüft Collider und Colorway-Tausch)
+        run: cargo run --example headless_check -- ../../dist

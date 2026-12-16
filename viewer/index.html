@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lowpoly Kit – Probe-Kit</title>
+<meta name="claude:search" content="Interaktiver 3D-Katalog einer selbst generierten Low-Poly-Asset-Library mit Bäumen, Steinen, Büschen, Pilzen, Kisten, Fass, Zaun, Lagerfeuer und Wegweiser. Man dreht und zoomt die Szene, tippt Modelle für Details an und wechselt zwischen Sommer-, Herbst- und Winter-Farbpaletten. Flat-shaded Spielgrafik im Stil eines Asset-Store-Previews.">
+<style>
+  :root { --bg:#eef1ea; --ink:#22271f; --muted:#6b7266; --card:rgba(255,255,255,.86); --accent:#4f8a3c; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; background:var(--bg); color:var(--ink);
+    font:14px/1.4 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; overflow:hidden; }
+  canvas { display:block; touch-action:none; }
+  .bar { position:fixed; left:12px; right:12px; top:12px; display:flex; gap:8px; align-items:center; flex-wrap:wrap; pointer-events:none; }
+  .bar > * { pointer-events:auto; }
+  .title { background:var(--card); backdrop-filter:blur(8px); padding:8px 12px; border-radius:12px; font-weight:650; }
+  .title small { font-weight:400; color:var(--muted); margin-left:6px; }
+  .chips { display:flex; gap:6px; background:var(--card); backdrop-filter:blur(8px); padding:4px; border-radius:12px; }
+  .chips button { border:0; background:transparent; padding:6px 10px; border-radius:9px; font:inherit; color:var(--ink); cursor:pointer; }
+  .chips button.on { background:var(--ink); color:#fff; }
+  .info { position:fixed; left:12px; bottom:12px; max-width:min(360px, calc(100% - 24px)); background:var(--card);
+    backdrop-filter:blur(8px); padding:10px 12px; border-radius:12px; }
+  .info b { display:block; font-size:15px; }
+  .info span { color:var(--muted); }
+  .info code { font-size:12px; background:rgba(0,0,0,.06); padding:1px 5px; border-radius:5px; }
+  #loading { position:fixed; inset:0; display:grid; place-items:center; color:var(--muted); }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="loading">Lade Modelle …</div>
+<div class="bar">
+  <div class="title">Lowpoly Kit <small id="count"></small></div>
+  <div class="chips" id="colorways"></div>
+  <div class="chips" id="modes">
+    <button data-mode="grid" class="on">Katalog</button>
+    <button data-mode="scene">Szene</button>
+  </div>
+</div>
+<div class="info" id="info"><b>Tippe ein Modell an</b><span>Ziehen zum Drehen, zwei Finger zum Zoomen.</span></div>
+
+<script type="module">
+import * as THREE from 'three';
+import { loadKit } from './lowpoly-kit-three.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const shot = new URLSearchParams(location.search);
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: shot.has('shot') });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+document.body.prepend(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#dfe7f0');
+scene.fog = new THREE.Fog('#dfe7f0', 30, 70);
+const camera = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 0.1, 200);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true; controls.maxPolarAngle = Math.PI * 0.48;
+
+scene.add(new THREE.HemisphereLight('#f2f6ff', '#8a9a6a', 1.3));
+const sun = new THREE.DirectionalLight('#fff3dd', 2.4);
+sun.position.set(12, 20, 9); sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -22, right: 22, top: 22, bottom: -22, far: 60 });
+sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.02;
+scene.add(sun);
+
+const ground = new THREE.Mesh(new THREE.CircleGeometry(60, 48),
+  new THREE.MeshStandardMaterial({ color: '#a9bf86', roughness: 1 }));
+ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
+
+// Optional bundle (models.json: id -> base64 GLB) for hosts that can't serve .glb
+const bundle = await fetch('models.json').then(r => r.ok ? r.json() : null).catch(() => null);
+const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0)).buffer;
+const kit = await loadKit('./', bundle ? { fetchGlb: async e => b64(bundle[e.id]) } : {});
+const catalog = kit.catalog;
+document.getElementById('count').textContent = `${catalog.assets.length} Modelle · v${catalog.version}`;
+const groundTint = { summer: '#a9bf86', autumn: '#b9b07a', winter: '#e6ecef' };
+
+const models = await Promise.all(kit.ids().map(async id => {
+  const root = await kit.spawn(id);
+  root.userData.asset = root.userData.kit;
+  root.traverse(o => { if (o.isMesh) o.userData.asset = root.userData.kit; });
+  scene.add(root); return root;
+}));
+document.getElementById('loading').remove();
+
+async function setColorway(cw) {
+  await kit.setColorway(cw);
+  ground.material.color.set(groundTint[cw] || '#a9bf86');
+  document.querySelectorAll('#colorways button').forEach(b => b.classList.toggle('on', b.dataset.cw === cw));
+  requestRender();
+}
+const cwNames = { summer: 'Sommer', autumn: 'Herbst', winter: 'Winter' };
+for (const cw of Object.keys(catalog.palette.colorways)) {
+  const b = document.createElement('button'); b.textContent = cwNames[cw] || cw; b.dataset.cw = cw;
+  b.onclick = () => setColorway(cw); document.getElementById('colorways').append(b);
+}
+
+// layouts
+const byId = Object.fromEntries(models.map(m => [m.userData.asset.id, m]));
+function layoutGrid() {
+  const cols = 5, cell = 3.4;
+  models.forEach((m, i) => {
+    const c = i % cols, r = Math.floor(i / cols);
+    m.position.set((c - (cols - 1) / 2) * cell, 0, (r - 2) * cell); m.rotation.set(0, -0.35, 0); m.visible = true;
+  });
+  camera.position.set(0, 16, 22); controls.target.set(0, 0.8, 0);
+}
+function layoutScene() {
+  models.forEach(m => m.visible = false);
+  const put = (id, x, z, ry = 0, s = 1) => { const m = byId[id]; if (!m) return;
+    m.visible = true; m.position.set(x, 0, z); m.rotation.set(0, ry, 0); m.scale.setScalar(s); };
+  put('campfire_lit', 0, 0);
+  put('crate_large', 2.2, -1.2, 0.4); put('crate_small', 2.9, -0.2, 1.1); put('barrel_a', 3.4, -2.6);
+  put('signpost_a', -2.6, 2.2, 0.6);
+  put('fence_2m', -1.2, -4.2, 0); put('fence_1m', 0.4, -4.35, -0.15);
+  put('pine_tall', -5, -4, 0); put('pine_medium', -3.4, -6, 1); put('pine_small', -6.3, -1.5, 2);
+  put('oak_c', 5.5, -5, 0); put('oak_a', 8, -2, 1);
+  put('rock_large', -5.5, 3.5, 0.5); put('rock_cluster_a', 4.3, 3.6, 0); put('rock_medium', 1.4, 4.4, 2);
+  put('bush_a', -3.6, -1.2); put('bush_b', 4.8, -1.7, 1); put('bush_c', -1.3, 4.6, 2);
+  put('mushroom_group', -4.2, 1.2); put('grass_a', 1.2, 1.8); put('grass_b', -1.6, -1.9, 1);
+  camera.position.set(9, 7, 11); controls.target.set(0, 0.8, 0);
+}
+models.forEach(m => m.traverse(o => { o.userData.root = m; }));
+function setMode(mode) {
+  models.forEach(m => m.scale.setScalar(1));
+  mode === 'scene' ? layoutScene() : layoutGrid();
+  const k = Math.max(1, Math.sqrt(1.6 / camera.aspect));
+  camera.position.sub(controls.target).multiplyScalar(k).add(controls.target);
+  scene.fog.near = 30 * k; scene.fog.far = 70 * k;
+  document.querySelectorAll('#modes button').forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
+  controls.update(); requestRender();
+}
+document.querySelectorAll('#modes button').forEach(b => b.onclick = () => setMode(b.dataset.mode));
+
+// picking
+const ray = new THREE.Raycaster(), ptr = new THREE.Vector2(); let down;
+renderer.domElement.addEventListener('pointerdown', e => down = [e.clientX, e.clientY]);
+renderer.domElement.addEventListener('pointerup', e => {
+  if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 6) return;
+  ptr.set(e.clientX / innerWidth * 2 - 1, -e.clientY / innerHeight * 2 + 1);
+  ray.setFromCamera(ptr, camera);
+  const hit = ray.intersectObjects(models.filter(m => m.visible), true)[0];
+  if (!hit) return;
+  const a = hit.object.userData.asset;
+  const sz = a.bounds.max.map((v, i) => (v - a.bounds.min[i]).toFixed(1)).join(' × ');
+  document.getElementById('info').innerHTML =
+    `<b>${a.name}</b><span>${a.triangles} Dreiecke · ${sz} m · Kit „${a.kit}“</span><br><code>${a.file}</code>`;
+});
+
+let pending = false;
+function requestRender() { if (!pending) { pending = true; requestAnimationFrame(frame); } }
+function frame() { pending = false; if (controls.update()) requestRender(); renderer.render(scene, camera); }
+controls.addEventListener('change', requestRender);
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight); requestRender();
+});
+
+await setColorway(shot.get('cw') || 'summer');
+setMode(shot.get('mode') || 'grid');
+if (shot.has('shot')) { controls.enableDamping = false; controls.update(); renderer.render(scene, camera); window.__ready = true; }
+</script>
+</body>
+</html>

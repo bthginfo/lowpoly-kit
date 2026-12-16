@@ -1,0 +1,7 @@
+{
+  "name": "lowpoly-kit-tools",
+  "private": true,
+  "type": "module",
+  "scripts": { "validate": "node tools/validate.mjs dist/models" },
+  "devDependencies": { "gltf-validator": "^2.0.0-dev.3.10" }
+}
