@@ -1,6 +1,7 @@
 //! Renders every catalog asset with Bevy (no window needed) and saves a PNG.
 //!
-//! cargo run --release --example render_preview -- ../../dist preview.png [colorway]
+//! cargo run --release --example render_preview -- ../../dist preview.png [colorway] [map.txt]
+//! With a map file it renders the autotiled terrain instead of the asset grid.
 use std::time::Duration;
 
 use bevy::app::ScheduleRunnerPlugin;
@@ -18,6 +19,7 @@ struct Shot {
     ready_frames: u32,
     shot_at: Option<u32>,
     frames: u32,
+    map: Option<String>,
 }
 
 fn main() -> AppExit {
@@ -25,6 +27,8 @@ fn main() -> AppExit {
     let dist = std::fs::canonicalize(args.next().unwrap_or_else(|| "../../dist".into())).expect("dist");
     let out = args.next().unwrap_or_else(|| "preview.png".into());
     let colorway = args.next().unwrap_or_else(|| "summer".into());
+    let map = args.next().map(|p| std::fs::read_to_string(p).expect("map file"));
+    let cam = if map.is_some() { (Vec3::new(30.0, 24.0, 40.0), Vec3::new(15.0, 0.0, 12.0)) } else { (Vec3::new(0.0, 15.0, 21.0), Vec3::new(0.0, 0.8, 0.0)) };
     App::new()
         .add_plugins(
             DefaultPlugins
@@ -47,11 +51,13 @@ fn main() -> AppExit {
             commands.spawn((
                 Camera3d::default(),
                 RenderTarget::from(target.clone()),
-                Transform::from_xyz(0.0, 15.0, 21.0).looking_at(Vec3::new(0.0, 0.8, 0.0), Vec3::Y),
+                Transform::from_translation(cam.0).looking_at(cam.1, Vec3::Y),
             ));
             commands.spawn((
                 DirectionalLight { illuminance: 9000.0, shadow_maps_enabled: true, ..default() },
                 Transform::from_xyz(12.0, 20.0, 9.0).looking_at(Vec3::ZERO, Vec3::Y),
+            ));
+            if map.is_none() { commands.spawn((
             ));
             commands.spawn((
                 Mesh3d(meshes.add(Circle::new(40.0))),
@@ -59,8 +65,8 @@ fn main() -> AppExit {
                     base_color: Color::srgb(0.66, 0.75, 0.52), perceptual_roughness: 1.0, ..default()
                 })),
                 Transform::from_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)),
-            ));
-            commands.insert_resource(Shot { target, out: out.clone(), spawned: false, ready_frames: 0, shot_at: None, frames: 0 });
+            )); }
+            commands.insert_resource(Shot { target, out: out.clone(), spawned: false, ready_frames: 0, shot_at: None, frames: 0, map: map.clone() });
         })
         .add_systems(Update, run)
         .run()
@@ -81,6 +87,13 @@ fn run(
     }
     let Some(kit) = kit else { return };
     let Some(catalog) = catalogs.get(&kit.catalog) else { return };
+    if !shot.spawned && shot.map.is_some() {
+        for b in catalog.terrain_bundles(shot.map.as_deref().unwrap()) {
+            commands.spawn(b);
+        }
+        shot.spawned = true;
+        return;
+    }
     if !shot.spawned {
         for (i, a) in catalog.assets.iter().enumerate() {
             let (c, r) = ((i % 5) as f32, (i / 5) as f32);

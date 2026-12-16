@@ -38,6 +38,12 @@ jobs:
       - name: glTF-Validator (Khronos)
         run: npm run validate
 
+      - name: Gelände-Nähte (zufällige Karten, alle Kanten exakt gleich)
+        run: python tools/check_seams.py dist 60
+
+      - name: Autotiling Python == JavaScript
+        run: python tools/check_autotile.py dist
+
       # Keine upload-artifact-Schritte: die zählen gegen den Actions-Speicher.
       # Release-Assets zählen nicht dagegen.
       - name: Release (nur bei Tag v*)
@@ -68,3 +74,7 @@ jobs:
           workspaces: adapters/bevy_lowpoly_kit
       - name: Headless-Test (lädt alle Modelle, prüft Collider und Colorway-Tausch)
         run: cargo run --example headless_check -- ../../dist
+      - name: Autotiling Python == JavaScript == Rust
+        run: |
+          cargo build --example resolve_map
+          cd ../.. && python tools/check_autotile.py dist adapters/bevy_lowpoly_kit/target/debug/examples/resolve_map

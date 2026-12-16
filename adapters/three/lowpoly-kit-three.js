@@ -5,8 +5,12 @@
 //   scene.add(await kit.spawn('pine_tall'));           // Object3D, shadows on
 //   await kit.setColorway('winter');                   // recolors every spawned asset
 //   kit.entry('pine_tall').collider                    // { shape: 'cylinder', radius, height }
+//   scene.add(await kit.buildTerrain(mapText));        // autotiled terrain (see parseTerrain)
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { parseTerrain, resolveTerrain } from './lowpoly-kit-terrain.js';
+
+export { parseTerrain, resolveTerrain };
 
 export async function loadKit(base = './', { fetchGlb } = {}) {
   if (!base.endsWith('/')) base += '/';
@@ -72,6 +76,27 @@ export async function loadKit(base = './', { fetchGlb } = {}) {
       root.userData.kit = entry;
       await paint(mats);
       return root;
+    },
+
+    /** Autotiled terrain from map text (see parseTerrain). Returns a Group. */
+    async buildTerrain(map, { shadows = true } = {}) {
+      const grid = typeof map === 'string' ? parseTerrain(map) : map;
+      const group = new THREE.Group();
+      const T = catalog.terrain.conventions;
+      const tiles = resolveTerrain(grid, catalog);
+      await Promise.all(tiles.map(async t => {
+        const o = await this.spawn(t.id, { shadows });
+        o.position.set(t.cell[0] * T.tile_size, t.level * T.level_height, t.cell[1] * T.tile_size);
+        o.rotation.y = t.rot * Math.PI / 2;
+        o.userData.tile = t;
+        group.add(o);
+        if (t.prop) {
+          const p = await this.spawn(t.prop.id, { shadows });
+          p.position.copy(o.position); p.rotation.y = t.prop.rot * Math.PI / 2;
+          group.add(p);
+        }
+      }));
+      return group;
     },
 
     get colorway() { return colorway; },

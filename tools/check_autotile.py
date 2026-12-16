@@ -1,0 +1,42 @@
+"""Cross-check: Python, JavaScript and (optionally) Rust autotilers must agree on many maps.
+
+python tools/check_autotile.py dist [path/to/resolve_map binary]
+"""
+import json
+import pathlib
+import random
+import subprocess
+import sys
+import tempfile
+
+sys.path.insert(0, str(pathlib.Path(__file__).parent))
+from terrain_map import resolve, parse, random_map   # noqa: E402
+
+root = pathlib.Path(__file__).parent.parent
+dist = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "dist")
+rust = sys.argv[2] if len(sys.argv) > 2 else None
+catalog = json.loads((dist / "catalog.json").read_text())
+
+maps = [(root / "viewer" / "demo_map.txt").read_text()]
+rng = random.Random(11)
+for _ in range(60):
+    g = random_map(rng)
+    maps.append("\n".join(" ".join(f"{l}{k}" for l, k in row) for row in g))
+
+bad = 0
+with tempfile.TemporaryDirectory() as tmp:
+    for n, text in enumerate(maps):
+        f = pathlib.Path(tmp) / f"m{n}.txt"; f.write_text(text)
+        py = [[list(p["cell"]), p["id"], p["rot"], p.get("prop")] for p in resolve(parse(text), catalog)]
+        runs = {"js": ["node", str(root / "tools" / "resolve_js.mjs"), str(dist / "catalog.json"), str(f)]}
+        if rust:
+            runs["rust"] = [rust, str(dist / "catalog.json"), str(f)]
+        for name, cmd in runs.items():
+            out = subprocess.run(cmd, capture_output=True, text=True, check=True).stdout
+            other = [json.loads(l) for l in out.splitlines() if l.strip()]
+            if other != py:
+                bad += 1
+                diff = [(a, b) for a, b in zip(py, other) if a != b][:3]
+                print(f"✗ map {n} {name}: {diff}")
+print(f"{len(maps)} Karten, Python/JS{'/Rust' if rust else ''}: {bad} Abweichungen")
+sys.exit(1 if bad else 0)

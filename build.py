@@ -9,9 +9,9 @@ sys.path.insert(0, str(pathlib.Path(__file__).parent))
 from lpk import palette, gltf                     # noqa: E402
 from lpk.geo import Mesh                          # noqa: E402
 from lpk.recipe import REGISTRY                   # noqa: E402
-import recipes.nature, recipes.props              # noqa: E402,F401
+import recipes.nature, recipes.props, recipes.terrain, recipes.terrain_props  # noqa: E402,F401
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 OUT = pathlib.Path(__file__).parent / "dist"
 
 
@@ -27,20 +27,25 @@ def main():
         for var in r["variants"]:
             params = {k: v for k, v in var.items() if k not in ("seed", "suffix")}
             res = r["fn"](np.random.default_rng(var["seed"]), **params)
-            mesh, collider = res if isinstance(res, tuple) else (res, "aabb")
-            assert isinstance(mesh, Mesh)
-            lo, hi = mesh.bounds()
+            extra = {}
+            if isinstance(res, dict):
+                parts, collider, extra = res["parts"], res.get("collider", "aabb"), res.get("extras", {})
+            else:
+                mesh, collider = res if isinstance(res, tuple) else (res, "aabb")
+                parts = [(mesh, "palette")]
+            allv = np.vstack([m.v for m, _ in parts if len(m.v)])
+            lo, hi = allv.min(0), allv.max(0)
             if collider == "aabb":
                 collider = {"shape": "box", "center": ((lo + hi) / 2).round(3).tolist(),
                             "size": (hi - lo).round(3).tolist()}
-            vid = f"{r['id']}_{var['suffix']}"
-            extras = {"id": vid, "kit": r["kit"], "collider": collider}
-            tris = gltf.write_glb(OUT / "models" / f"{vid}.glb", mesh, vid, extras)
+            vid = f"{r['id']}_{var['suffix']}" if var["suffix"] else r["id"]
+            extras = {"id": vid, "kit": r["kit"], "collider": collider, **extra}
+            tris = gltf.write_glb(OUT / "models" / f"{vid}.glb", parts, vid, extras)
             items.append({
-                "id": vid, "asset": r["id"], "name": f"{r['name']} ({var['suffix']})", "kit": r["kit"],
+                "id": vid, "asset": r["id"], "name": f"{r['name']} ({var['suffix']})" if var["suffix"] else r["name"], "kit": r["kit"],
                 "tags": r["tags"], "file": f"models/{vid}.glb", "triangles": tris,
                 "bounds": {"min": lo.round(3).tolist(), "max": hi.round(3).tolist()},
-                "collider": collider, "seed": var["seed"], "params": params,
+                "collider": collider, "seed": var["seed"], "params": params, **extra,
             })
     catalog = {
         "name": "lowpoly-kit", "version": VERSION, "license": "TBD",
@@ -49,12 +54,15 @@ def main():
                     "colorways": {cw: f"palettes/{cw}.png" for cw in palette.COLORWAYS},
                     "emissive": {cw: f"palettes/{cw}_emissive.png" for cw in palette.COLORWAYS}},
         "kits": sorted({i["kit"] for i in items}),
+        "terrain": {"conventions": recipes.terrain.CONVENTIONS, "autotile": recipes.terrain.AUTOTILE},
         "assets": items,
     }
     (OUT / "catalog.json").write_text(json.dumps(catalog, indent=2))
     root = pathlib.Path(__file__).parent
     shutil.copy(root / "viewer" / "index.html", OUT / "index.html")
     shutil.copy(root / "adapters" / "three" / "lowpoly-kit-three.js", OUT / "lowpoly-kit-three.js")
+    shutil.copy(root / "adapters" / "three" / "lowpoly-kit-terrain.js", OUT / "lowpoly-kit-terrain.js")
+    shutil.copy(root / "viewer" / "demo_map.txt", OUT / "demo_map.txt")
     print(f"{len(items)} models, {sum(i['triangles'] for i in items)} triangles total")
     for i in items:
         print(f"  {i['id']:22} {i['triangles']:5} tris")

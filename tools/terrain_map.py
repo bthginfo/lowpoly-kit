@@ -1,0 +1,184 @@
+"""Reference autotiler (Python) + GLB reader, used by the seam test.
+
+Map text format: one row per line, cells separated by spaces, each cell = level digit +
+kind:  .  ground    =  path    ~  water    b  water with bridge
+       ^  ramp (grass)        /  ramp with path      (ramps rise towards the higher neighbor)
+"""
+import json
+import random
+import struct
+import numpy as np
+
+DIRS = {"N": (0, -1), "E": (1, 0), "S": (0, 1), "W": (-1, 0)}
+ORDER = ["N", "E", "S", "W"]
+OPP = {"N": "S", "S": "N", "E": "W", "W": "E"}
+NB8 = [(0, -1), (1, -1), (1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1)]
+RAMP_ROT = {"N": 0, "W": 1, "S": 2, "E": 3}     # canonical high side N, rotated
+
+
+def parse(text):
+    rows = [ln.split() for ln in text.strip().splitlines() if ln.strip()]
+    return [[(int(c[0]), c[1]) for c in row] for row in rows]
+
+
+def resolve(grid, catalog):
+    """-> list of placements {id, cell:(i,j), level, rot, kind, ...} and props."""
+    H, W = len(grid), len(grid[0])
+    auto = catalog["terrain"]["autotile"]
+
+    def cell(i, j):
+        return grid[j][i] if 0 <= i < W and 0 <= j < H else None
+
+    def ramp_dir(i, j):
+        L, k = cell(i, j)
+        cands = [d for d in ORDER if (c := cell(i + DIRS[d][0], j + DIRS[d][1])) and c[0] == L + 1]
+        if k == "/":
+            pref = [d for d in cands if cell(i + DIRS[d][0], j + DIRS[d][1])[1] in "=/"]
+            cands = pref or cands
+        assert cands, f"ramp at {(i, j)} has no higher neighbor"
+        return cands[0]
+
+    def top_toward(i, j, d):
+        """Height of cell (i,j)'s top at its edge facing direction d."""
+        L, k = cell(i, j)
+        if k in "^/" and ramp_dir(i, j) == d:
+            return L + 1
+        return L
+
+    def exposed(i, j):
+        L, k = cell(i, j)
+        m, drop = 0, 0
+        for b, d in enumerate(ORDER):
+            n = cell(i + DIRS[d][0], j + DIRS[d][1])
+            if n is None:
+                continue
+            h = top_toward(i + DIRS[d][0], j + DIRS[d][1], OPP[d])
+            if h < L:
+                m |= 1 << b; drop = max(drop, L - h)
+        return m, drop
+
+    def bridge_axis(i, j):
+        e, w = cell(i + 1, j), cell(i - 1, j)
+        return "EW" if (e and e[1] in "=/") and (w and w[1] in "=/") else "NS"
+
+    kinds = {}
+    for j in range(H):
+        for i in range(W):
+            L, k = grid[j][i]
+            if k in "~b":
+                kinds[(i, j)] = "water"
+            elif k in "^/":
+                kinds[(i, j)] = "ramp"
+            elif exposed(i, j)[0]:
+                kinds[(i, j)] = "cliff"
+            else:
+                kinds[(i, j)] = "path" if k == "=" else "ground"
+
+    def path_link(i, j, d):
+        L = grid[j][i][0]
+        ni, nj = i + DIRS[d][0], j + DIRS[d][1]
+        n = cell(ni, nj)
+        if n is None:
+            return False
+        nk = kinds[(ni, nj)]
+        if nk == "path":
+            return n[0] == L
+        if nk == "ramp" and n[1] == "/":
+            rd = ramp_dir(ni, nj)
+            if n[0] == L and rd == d:            # we sit at the ramp's low end
+                return True
+            if n[0] + 1 == L and rd == OPP[d]:   # we sit at its high end
+                return True
+        if n[1] == "b" and n[0] == L:
+            ax = bridge_axis(ni, nj)
+            return (ax == "EW") == (d in "EW")
+        return False
+
+    out = []
+    for j in range(H):
+        for i in range(W):
+            L, k = grid[j][i]
+            kind = kinds[(i, j)]
+            p = {"cell": (i, j), "level": L, "kind": kind}
+            if kind == "water":
+                m = 0
+                for b, (dx, dz) in enumerate(NB8):
+                    n = cell(i + dx, j + dz)
+                    if n is not None and n[1] not in "~b":
+                        m |= 1 << b
+                p["id"], p["rot"] = auto["water"]["table"][str(m)]
+                if k == "b":
+                    p["prop"] = {"id": "bridge", "rot": 1 if bridge_axis(i, j) == "EW" else 0}
+            elif kind == "ramp":
+                d = ramp_dir(i, j)
+                p["id"], p["rot"] = ("ramp_path" if k == "/" else "ramp_grass"), RAMP_ROT[d]
+                p["high"] = d
+            elif kind == "cliff":
+                m, drop = exposed(i, j)
+                depth = min(2, max(1, drop))
+                p["id"], p["rot"] = auto[f"cliff{depth}"]["table"][str(m)]
+                p["exposed"] = m
+            elif kind == "path":
+                m = sum(1 << b for b, d in enumerate(ORDER) if path_link(i, j, d))
+                p["id"], p["rot"] = auto["path"]["table"][str(m)]
+            else:
+                p["id"], p["rot"] = "ground_" + "abc"[(i * 7 + j * 13) % 3], 0
+            out.append(p)
+    return out
+
+
+# ------------------------------------------------------------------- GLB read
+def read_glb(path):
+    data = open(path, "rb").read()
+    jlen = struct.unpack_from("<I", data, 12)[0]
+    js = json.loads(data[20:20 + jlen])
+    bin_ = data[20 + jlen + 8:]
+    prims = []
+    for p in js["meshes"][0]["primitives"]:
+        acc = js["accessors"][p["attributes"]["POSITION"]]
+        bv = js["bufferViews"][acc["bufferView"]]
+        pos = np.frombuffer(bin_, np.float32, acc["count"] * 3, bv.get("byteOffset", 0)).reshape(-1, 3)
+        prims.append((js["materials"][p["material"]]["name"], pos.astype(float)))
+    return prims
+
+
+def rotate(v, r):
+    v = v.copy()
+    for _ in range(r % 4):
+        x, z = v[:, 0].copy(), v[:, 2].copy()
+        v[:, 0], v[:, 2] = z, -x
+    return v
+
+
+def random_map(rng, W=12, H=10):
+    lv = [[0] * W for _ in range(H)]
+    for _ in range(rng.randint(1, 3)):                       # plateaus
+        cx, cy, rx, ry = rng.randrange(W), rng.randrange(H), rng.randint(1, 4), rng.randint(1, 3)
+        up = rng.choice([1, 1, 2])
+        for j in range(H):
+            for i in range(W):
+                if abs(i - cx) <= rx and abs(j - cy) <= ry:
+                    lv[j][i] = max(lv[j][i], up)
+    g = [[f"{lv[j][i]}." for i in range(W)] for j in range(H)]
+    for _ in range(rng.randint(1, 3)):                       # lakes at level 0
+        cx, cy, r = rng.randrange(W), rng.randrange(H), rng.randint(1, 3)
+        for j in range(H):
+            for i in range(W):
+                if lv[j][i] == 0 and (i - cx) ** 2 + (j - cy) ** 2 <= r * r + rng.random() * 2:
+                    g[j][i] = "0~"
+    for _ in range(rng.randint(1, 4)):                       # random walk paths
+        i, j = rng.randrange(W), rng.randrange(H)
+        for _ in range(rng.randint(4, 18)):
+            if g[j][i][1] == ".":
+                g[j][i] = g[j][i][0] + "="
+            d = DIRS[rng.choice(ORDER)]
+            i, j = max(0, min(W - 1, i + d[0])), max(0, min(H - 1, j + d[1]))
+    for j in range(H):                                       # a few ramps
+        for i in range(W):
+            L = int(g[j][i][0])
+            if g[j][i][1] in ".=" and rng.random() < 0.08:
+                ups = [d for d in ORDER if 0 <= i + DIRS[d][0] < W and 0 <= j + DIRS[d][1] < H
+                       and int(g[j + DIRS[d][1]][i + DIRS[d][0]][0]) == L + 1]
+                if ups:
+                    g[j][i] = f"{L}{'/' if g[j][i][1] == '=' else '^'}"
+    return [[(int(c[0]), c[1]) for c in row] for row in g]

@@ -16,6 +16,9 @@ use bevy::prelude::*;
 use bevy::world_serialization::{WorldAssetRoot, WorldInstanceReady};
 use serde::Deserialize;
 
+pub mod terrain;
+pub use terrain::{parse_map, resolve, TerrainInfo, TilePlacement};
+
 // ---------------------------------------------------------------- catalog ---
 
 /// `catalog.json` as written by `build.py`.
@@ -27,6 +30,9 @@ pub struct KitCatalog {
     pub palette: PaletteInfo,
     pub kits: Vec<String>,
     pub assets: Vec<CatalogEntry>,
+    /// Grid rules and autotile tables (present when the terrain kit is included).
+    #[serde(default)]
+    pub terrain: Option<TerrainInfo>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -62,11 +68,30 @@ pub struct Bounds {
 pub enum ColliderInfo {
     Box { center: [f32; 3], size: [f32; 3] },
     Cylinder { radius: f32, height: f32 },
+    /// Use the render mesh as collider (terrain tiles, bridges).
+    Mesh,
 }
 
 impl KitCatalog {
     pub fn get(&self, id: &str) -> Option<&CatalogEntry> {
         self.assets.iter().find(|a| a.id == id)
+    }
+
+    /// Autotiled terrain from map text: one `(KitAsset, Transform)` per tile and prop.
+    /// Spawn them as children of one entity to move the whole map.
+    pub fn terrain_bundles(&self, map: &str) -> Vec<(KitAsset, Transform)> {
+        let info = self.terrain.as_ref().expect("catalog has no terrain kit");
+        let (ts, lh) = (info.conventions.tile_size, info.conventions.level_height);
+        let mut out = Vec::new();
+        for t in resolve(&parse_map(map), info) {
+            let pos = Vec3::new(t.cell.0 as f32 * ts, t.level as f32 * lh, t.cell.1 as f32 * ts);
+            let rot = |r: u8| Quat::from_rotation_y(r as f32 * std::f32::consts::FRAC_PI_2);
+            out.push((KitAsset::new(t.id.clone()), Transform::from_translation(pos).with_rotation(rot(t.rot))));
+            if let Some((id, r)) = &t.prop {
+                out.push((KitAsset::new(id.clone()), Transform::from_translation(pos).with_rotation(rot(*r))));
+            }
+        }
+        out
     }
 }
 

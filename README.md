@@ -8,7 +8,7 @@ Unity (glTFast) und Blender laufen.
 python3 build.py        # erzeugt dist/: models/*.glb, palettes/*.png, catalog.json
 ```
 
-Einzige Abhängigkeiten: Python 3, numpy, Pillow. Kein Blender nötig.
+Abhängigkeiten: Python 3 mit numpy, Pillow, shapely, triangle (`pip install -r requirements.txt`). Kein Blender nötig.
 
 ## Aufbau
 
@@ -19,6 +19,45 @@ Einzige Abhängigkeiten: Python 3, numpy, Pillow. Kein Blender nötig.
 | `lpk/gltf.py` | GLB-Writer: flat shading, Palette-Textur, Emissive-Maske, `extras` |
 | `recipes/*.py` | Rezepte, je ein `@asset(...)` mit Varianten (Seed + Parameter) |
 | `viewer/index.html` | three.js-Vorschau mit Katalog, Szene und Colorway-Umschalter |
+
+## Gelände-Kit (Kacheln)
+
+Alle Kacheln passen an jede Nachbarkachel, ohne Risse und ohne Stufen. Das prüft die CI auf
+zufälligen Karten (`tools/check_seams.py`).
+
+| Regel | Wert |
+|---|---|
+| Raster | 2 × 2 m pro Kachel, lokale Koordinaten −1…1 |
+| Ebenen | 1 m pro Ebene, Kachel bei `y = Ebene × 1 m` platzieren |
+| Oberseite | lokal `y = 0` (Rampen: 0 unten → 1 oben) |
+| Norden | −Z |
+| Rotation | `Ry(r × 90°)`, gegen den Uhrzeigersinn von oben (Ost wird Nord) |
+| Wasserspiegel | `y = −0.28` (eigenes Material `water`, halbtransparent) |
+| Kanten | feste Stützpunkte alle 0.5 m, keine Zufallsverschiebung auf Kanten |
+| Ränder | Seitenwände 1 m tief → Kartenrand sieht aus wie ein Diorama |
+
+**Kacheln:** `ground_a/b/c`, Wege (`path_end/straight/corner/t/cross/plaza`),
+15 Ufer-/Wasserkacheln (`water_###`, decken alle 256 Nachbarschaften ab), Klippen 1 m und
+2 m (`cliff{1,2}_edge/corner/ridge/end/pillar/flat`), Rampen (`ramp_grass`, `ramp_path`).
+**Deko:** Blumen, Schilf, Seerosen, Brücke (über eine Wasserkachel), Trittsteine.
+
+**Autotiling:** `catalog.json → terrain.autotile` enthält für jedes Set die fertige Tabelle
+`Maske → [Kachel-ID, Rotation]`. Fertige Auflöser gibt es für Python
+(`tools/terrain_map.py`), JavaScript (`adapters/three/lowpoly-kit-terrain.js`) und Rust
+(`bevy_lowpoly_kit::resolve`). Die CI prüft, dass alle drei identisch entscheiden.
+
+**Kartenformat** (eine Zeile pro Reihe, Zellen mit Leerzeichen, Ziffer = Ebene):
+
+```
+0. 0. 0= 0.      .  Boden     =  Weg       ~  Wasser    b  Wasser mit Brücke
+0. 1. 1/ 0.      ^  Rampe     /  Rampe mit Weg (steigt zum höheren Nachbarn)
+0~ 0~ 0. 0.
+```
+
+Regeln, die der Auflöser anwendet: Erhöhte Zellen mit tieferem Nachbarn werden Klippen
+(Tiefe = größter Höhenunterschied, max. 2). Wege verbinden sich mit Wegen gleicher Ebene,
+mit den Enden einer Weg-Rampe und mit Brücken. Wasser hat Ufer zu jeder Nicht-Wasser-Zelle.
+Plateaus nicht direkt an den Kartenrand legen, wenn der Rand als Diorama sichtbar ist.
 
 ## Konventionen
 
@@ -71,6 +110,9 @@ cargo run --example headless_check -- ../../dist                 # Test ohne Fen
 cargo run --example render_preview -- ../../dist out.png autumn  # Vorschaubild aus Bevy
 ```
 
+Gelände in Bevy: `catalog.terrain_bundles(map_text)` liefert `(KitAsset, Transform)` für
+jede Kachel und jedes Deko-Teil; in three.js `await kit.buildTerrain(map_text)`.
+
 **Godot / Unity / Blender:** GLB direkt importieren. Für Colorways die Albedo-Textur des
 Materials gegen `palettes/<name>.png` tauschen.
 
@@ -78,6 +120,8 @@ Materials gegen `palettes/<name>.png` tauschen.
 
 - Build ist reproduzierbar (zweiter Build byte-identisch)
 - alle GLBs fehler- und warnungsfrei im Khronos-`gltf-validator` (`npm run validate`)
+- Gelände-Nähte auf 60 zufälligen Karten + Demo-Karte (`tools/check_seams.py`)
+- Autotiling identisch in Python, JavaScript und Rust (`tools/check_autotile.py`)
 - Bevy lädt alle Modelle headless, Collider stimmen, Colorway-Tausch greift
 
 Release: Tag `v0.1.0` pushen → CI hängt `lowpoly-kit-v0.1.0.zip` + `catalog.json` an ein

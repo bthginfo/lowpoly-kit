@@ -1,0 +1,15 @@
+//! Prints the autotile result for a map as JSON lines (cross-checked against Python in CI).
+//!
+//! cargo run --example resolve_map -- ../../dist/catalog.json ../../viewer/demo_map.txt
+use bevy_lowpoly_kit::{parse_map, resolve, KitCatalog};
+
+fn main() {
+    let mut args = std::env::args().skip(1);
+    let catalog: KitCatalog = serde_json::from_str(&std::fs::read_to_string(args.next().unwrap()).unwrap()).unwrap();
+    let map = std::fs::read_to_string(args.next().unwrap()).unwrap();
+    let info = catalog.terrain.as_ref().unwrap();
+    for t in resolve(&parse_map(&map), info) {
+        let prop = t.prop.map(|(id, r)| format!("{{\"id\":\"{id}\",\"rot\":{r}}}")).unwrap_or("null".into());
+        println!("[[{},{}],\"{}\",{},{}]", t.cell.0, t.cell.1, t.id, t.rot, prop);
+    }
+}
