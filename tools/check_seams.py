@@ -165,13 +165,16 @@ def check_roofs(rng, W=9, H=7):
     ridge = conv["roof"]["ridge_height"]
     ry = conv["roof"]["y_offset"]
     pl = [p for p in resolve_buildings(bgrid, flat, catalog) if p["id"].startswith("roof_")]
-    st = {(i, j): bgrid[j][i][0] for j in range(H) for i in range(W) if bgrid[j][i]}
+    st = {(i, j): bgrid[j][i][1] for j in range(H) for i in range(W)
+          if bgrid[j][i] and bgrid[j][i][0] == "b" and "x" not in bgrid[j][i][3]}
     errors, n_checked = [], 0
     for n in sorted(set(st.values())):
         tiles = [p for p in pl if abs(p["pos"][1] - (n * SH + ry)) < 1e-6]
         T = []
         for p in tiles:
             for mat, v in tile_prims(p["id"]):
+                if mat != "palette":
+                    continue
                 v = rotate(v, p["rot"]) + p["pos"]
                 tri = v.reshape(-1, 3, 3)
                 nrm = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])

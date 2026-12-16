@@ -61,18 +61,18 @@ COLORWAYS = {
 
 # Building styles: palette sets for building pieces (same idea as biomes, own namespace).
 STYLES = {
-    "timber": {"letter": "t", "name": "Fachwerk", "colors": {}},
-    "stone": {"letter": "s", "name": "Stein", "colors": {
+    "timber": {"letter": "t", "name": "Fachwerk", "family": "timber", "colors": {}},
+    "stone": {"letter": "s", "name": "Stein", "family": "masonry", "colors": {
         "wall": "#a9a69e", "wall_dark": "#8f8c85", "trim": "#6f6c66", "trim_dark": "#55534e",
         "roof": "#5f6b78", "roof_dark": "#4d5763", "door": "#5a3e2a", "plinth": "#76736c"}},
-    "adobe": {"letter": "a", "name": "Lehm", "colors": {
+    "adobe": {"letter": "a", "name": "Lehm", "family": "plaster", "colors": {
         "wall": "#d9a66f", "wall_dark": "#c4915c", "trim": "#9a6b3f", "trim_dark": "#7f5632",
         "roof": "#c9774a", "roof_dark": "#a96039", "door": "#5f9aa8", "plinth": "#b3804f",
         "glass": "#2f4f5f"}},
-    "white": {"letter": "w", "name": "Mediterran", "colors": {
+    "white": {"letter": "w", "name": "Mediterran", "family": "plaster", "colors": {
         "wall": "#f4f1ea", "wall_dark": "#e2ddd2", "trim": "#3f78b5", "trim_dark": "#2f5f94",
         "roof": "#c96a42", "roof_dark": "#a9553a", "door": "#3f78b5", "plinth": "#d9d3c6"}},
-    "log": {"letter": "l", "name": "Holzhütte", "colors": {
+    "log": {"letter": "l", "name": "Holzhütte", "family": "log", "colors": {
         "wall": "#9a6b3f", "wall_dark": "#7f5632", "trim": "#5b3d2b", "trim_dark": "#47301f",
         "roof": "#4f5f4a", "roof_dark": "#3f4d3b", "door": "#5b3d2b", "plinth": "#7a756c"}},
 }

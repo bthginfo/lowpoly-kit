@@ -110,8 +110,38 @@ aufgelöst.
 | Böden | füllen die Zelle (EG mit Dielen, OG mit Deckenbalken) |
 | Dach | auf der obersten Etage + 0,14 m, Neigung 0,85 (≈ 40°), Überstand 0,35 m |
 
-**Teile:** Wand geschlossen/Fenster/Tür (EG und OG), Pfosten, Böden, 70 Dachkacheln
-(`roof_###`), dazu Schornstein, Wandlaterne (leuchtet) und Blumenkasten.
+**Bauweisen.** Jeder Baustil gehört zu einer Bauweise mit eigener Geometrie (nicht nur
+eigener Farbe):
+
+| Bauweise | Stile | Merkmale |
+|---|---|---|
+| `timber` Fachwerk | `t` | Ständer, Riegel, Streben/Andreaskreuze, Stockwerksvorsprung mit Balkenköpfen, Bruchsteinsockel |
+| `masonry` Stein | `s` | Quaderverband mit Farbstreuung, Rundbögen mit Keilsteinen, Gesimse, Eckquader |
+| `log` Blockhaus | `l` | gestapelte Rundhölzer mit Überständen, Fensterrahmen aus Brettern, Steinsockel |
+| `plaster` Putzbau | `a`, `w` | Putz mit Fleckenwaschung, Laibungen, Rundbogenfenster, Konsolen unter der Traufe |
+
+**Wandtypen** (`bld_{bauweise}_wall_{typ}_{ground|upper}`): `plain`, `window`, `window2`,
+`door`, `door_double`, `shop` (Schaufenster mit Markise und Auslage), `balcony` (nur OG).
+Fenster haben Sprossen, Fensterbank, Läden; Türen Bretter, Beschläge und Stufe.
+Der Auflöser wählt sie nach Lage: Türen auf den angegebenen Seiten, Läden und Balkone zur
+Straße, sonst Fenster nach festem Muster.
+
+**Ruinen:** Modifikator `x` (`2tx`). Ruinenzellen bekommen abgebrochene Mauerstücke
+(`bld_{bauweise}_ruin_{a|b|c|tall}`), Stummelpfosten, einen Boden mit Schutt, hier und da
+ein eingestürztes Dachstück (`roof_ruin_a/b`) und Trümmerhaufen. Intakte Nachbarn behandeln
+Ruinen wie leere Zellen, also bekommt das Nachbarhaus dort eine Außenwand.
+
+**Mauern** (eigene Zelle, verbinden sich wie Wege): `#` Burgmauer mit Zinnen und Wehrgang,
+`%` Burgruine, `+` Gartenmauer mit Abdeckplatten und Kugeln, `!` Palisade. Dahinter Stil
+und optional `G` (Tor, nur auf geraden Stücken) oder `T` (Rundturm, nur Burg):
+`#s #sG #sT %s +t +tG !l`. Mauern verbinden sich auch mit angrenzenden Häusern.
+
+**Dächer** bekommen Schindelreihen, Firstkappen und Gratbalken (eigenes Material
+`palette_detail`) sowie Gauben an freien Seiten.
+
+**Requisiten:** Schornstein, Wandlaterne (leuchtet), Blumenkasten, Brunnen, Marktstände
+(Obst, Stoffe), Karren (Heu, Waren), Bank, Holzstapel, Laterne, Heuballen, Efeu, Trümmer
+groß/klein, verkohlte Balken, Dachziegelscherben, kaputte Kiste.
 
 **Dächer** werden aus einem einzigen Höhenfeld geschnitten
 (`Neigung × min(Firsthöhe, Chebyshev-Abstand nach außen)`). Dadurch entstehen für jede
@@ -124,7 +154,8 @@ die Feldhöhe hat.
 Mediterran `w`, Holzhütte `l` (`catalog.json → styles`). Im Winter liegt auf jedem Dach Schnee.
 
 **Kartenformat:** Nach dem Gelände folgt eine Zeile `---` und die Gebäudeebene in denselben
-Maßen: `.` = nichts, sonst Geschosszahl + Stil + optionale Türseiten.
+Maßen: `.` = nichts, sonst Geschosszahl + Stil + optionale Türseiten (+ `x` für Ruine)
+oder ein Mauerzeichen (siehe oben).
 
 ```
 0. 0. 0. 0.
@@ -134,8 +165,7 @@ Maßen: `.` = nichts, sonst Geschosszahl + Stil + optionale Türseiten.
 . 2t  .  .
 ```
 
-Wände entstehen überall, wo ein Nachbar weniger Geschosse hat. Türen stehen nur im EG,
-Fenster und geschlossene Wände wechseln sich nach festem Muster ab. Unterschiedlich hohe
+Wände entstehen überall, wo ein Nachbar weniger Geschosse hat. Unterschiedlich hohe
 Teile eines Hauses sind erlaubt: Das niedrigere Dach läuft gegen die höhere Wand.
 
 Auflöser: Python `resolve_buildings`, JavaScript `resolveBuildings` (in

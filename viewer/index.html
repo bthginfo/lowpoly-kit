@@ -138,6 +138,12 @@ const DECOR = [ // [id, cell i, cell j, dx, dz, rotation] — props take the bio
   ['signpost_a', 11, 9, -0.4, -0.5, 0], ['flowers_mixed', 8, 10, 0, 0, 0], ['flowers_mixed', 13, 6, 0, 0, 1],
   ['flowers_yellow', 9, 6, 0, 0, 0], ['oak_b', 8, 6, 0, 0, 0], ['bush_a', 12, 6, 0, 0, 0], ['fence_2m', 7, 11, 0, 0.5, 0],
   ['fence_2m', 8, 11, 0, 0.5, 0], ['grass_a', 11, 11, 0, 0, 0], ['rock_small', 13, 11, 0, 0, 0], ['flowers_white', 14, 9, 0, 0, 0],
+  // village square: well, market, cart, lamp posts; a ruin with debris at the forest edge
+  ['well', 9, 7, 0, 0, 0], ['market_stall_fruit', 11, 7, 0, 0.2, 0], ['market_stall_cloth', 13, 7, 0, 0.2, 0],
+  ['lamp_post', 12, 7, 0, -0.85, 0], ['lamp_post', 9, 10, 0.85, 0, 0], ['cart_goods', 10, 11, 0, 0.3, 1],
+  ['hay_bale', 14, 7, 0, 0, 0], ['hay_bale', 14, 8, 0.4, 0.5, 1], ['cart_hay', 7, 7, 0, 0, 2], ['bench', 7, 10, 0, 0, 1],
+  ['woodpile', 4, 11, 0, 0, 0], ['broken_crate', 4, 6, 0.4, 0, 0], ['charred_beams', 2, 6, 0, 0.4, 1],
+  ['rubble_small', 5, 6, 0.2, 0.6, 0], ['roof_shards', 2, 7, 0.3, 0, 2],
   // savanna
   ['acacia_a', 16, 6, 0, 0, 0], ['acacia_b', 17, 10, 0, 0, 1], ['acacia_a', 14, 10, 0, 0, 2], ['grass_a', 16, 9, 0, 0, 0],
   ['grass_b', 15, 10, 0, 0, 0], ['grass_a', 17, 7, 0, 0, 1], ['rock_medium', 16, 11, 0, 0, 0], ['grass_b', 18, 9, 0, 0, 0],
@@ -168,13 +174,16 @@ const pieces = terrain.children.filter(o => o.userData.piece).map(o => o.userDat
 const extras = [];
 for (const p of pieces) {
   const a = p.rot * Math.PI / 2, ax = Math.cos(a), az = -Math.sin(a);   // wall's local +X in world
-  if (p.id === 'bld_wall_door_ground') extras.push(['wall_lantern', p.pos[0] + ax * 0.78, p.pos[1], p.pos[2] + az * 0.78, p.rot, p.style]);
-  if (p.id === 'bld_wall_window_ground' && (p.cell[0] + p.cell[1]) % 2 === 0) extras.push(['flower_box', ...p.pos, p.rot, p.style]);
+  if (!p.cell) continue;
+  const h = p.cell[0] * 3 + p.cell[1] * 5 + p.rot;
+  if (/_wall_door_ground$/.test(p.id)) extras.push(['wall_lantern', p.pos[0] + ax * 0.78, p.pos[1], p.pos[2] + az * 0.78, p.rot, p.style]);
+  if (/_wall_window_ground$/.test(p.id) && h % 2 === 0) extras.push(['flower_box', ...p.pos, p.rot, p.style]);
+  if (/_wall_plain_ground$/.test(p.id) && h % 3 === 0) extras.push([h % 2 ? 'ivy_a' : 'ivy_b', ...p.pos, p.rot, p.style]);
 }
 const chimneys = shot.has('map') ? [] : [[8, 9], [12, 9], [13, 6], [11, 3], [7, 5], [16, 12], [21, 11], [5, 10]];
 for (const [i, j] of chimneys) {
-  const b = builtAt(i, j); if (!b) continue;
-  extras.push(['chimney', i * TS + 0.35, grid[j][i][0] * LH + b[0] * catalog.building.conventions.storey_height + 0.6, j * TS - 0.3, 0, b[1] === 's' ? 'stone' : Object.entries(catalog.styles).find(([, v]) => v.letter === b[1])[0]]);
+  const b = builtAt(i, j); if (!b || b[0] !== 'b' || b[3].includes('x')) continue;
+  extras.push(['chimney', i * TS + 0.35, grid[j][i][0] * LH + b[1] * catalog.building.conventions.storey_height + 0.6, j * TS - 0.3, 0, Object.entries(catalog.styles).find(([, v]) => v.letter === b[2])[0]]);
 }
 await Promise.all(extras.map(async ([id, x, y, z, r, style]) => {
   const o = await kit.spawn(id, { biome: style });

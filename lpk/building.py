@@ -18,7 +18,7 @@ import numpy as np
 from shapely.geometry import LineString, Point, Polygon, box as sbox
 from shapely.ops import unary_union
 
-from .geo import Mesh, merge, box
+from .geo import Mesh, merge, box, cylinder, icosphere
 from .palette import C
 from .terrain import NB8, SIDES, SIDE_VEC, surface, _order_ring, densify
 
@@ -256,15 +256,26 @@ def roof_tile(mask8):
             ln = _plane_eq_line(a, b, big)
             if ln is not None:
                 lines.append(ln)
+    rows, ridges = [], []
+    actives = {a: _active_region(a, ext_orth, ext_diag, region) for a in pl}
     for a in pl:
-        active = _active_region(a, ext_orth, ext_diag, region)
+        active = actives[a]
         if active.is_empty:
             continue
         for k in range(-3, int(CAP_D / (ROW / SLOPE)) + 2):
             ln = _plane_level_line(a, k * ROW / SLOPE, big).intersection(active)
             if not ln.is_empty:
                 lines.append(ln)
-        lines.append(_plane_level_line(a, CAP_D, big))
+                rows.append((a, ln))
+        cap_ln = _plane_level_line(a, CAP_D, big)
+        lines.append(cap_ln)
+        ridges.append(cap_ln.intersection(active.buffer(1e-4)).intersection(region))
+    for i, a in enumerate(pl):
+        for b in pl[i + 1:]:
+            ln = _plane_eq_line(a, b, big)
+            if ln is not None and not actives[a].is_empty and not actives[b].is_empty:
+                cand = ln.intersection(actives[a].buffer(1e-4)).intersection(actives[b].buffer(1e-4))
+                ridges.append(_convex_only(cand, d))
     feats = []
     if lines:
         u = unary_union(lines).intersection(region.buffer(-1e-7))
@@ -329,23 +340,136 @@ def roof_tile(mask8):
                 t = (t[0], t[2], t[1])
             F.append(t); Cc.append(C.TRIM)
     fascia = Mesh(V, F, Cc)
-    return {"top": top, "rest": under + fascia}
+    detail = _shingles(rows, d) + _ridge_beams(ridges, d)
+    return {"top": top, "rest": under + fascia, "detail": detail}
+
+
+def _convex_only(geom, d):
+    """Keep crease pieces that are ridges/hips (field higher on the line than beside it)."""
+    keep = []
+    for ln in _lines(geom):
+        (x0, z0), (x1, z1) = ln.coords[0], ln.coords[-1]
+        mx, mz = (x0 + x1) / 2, (z0 + z1) / 2
+        tx, tz = x1 - x0, z1 - z0
+        L = math.hypot(tx, tz) or 1
+        nx, nz = -tz / L * 0.05, tx / L * 0.05
+        if d(mx, mz) > (d(mx + nx, mz + nz) + d(mx - nx, mz - nz)) / 2 + 1e-4:
+            keep.append(ln)
+    return unary_union(keep) if keep else LineString()
+
+
+def _lines(geom):
+    if geom.is_empty:
+        return []
+    out = []
+    for g in getattr(geom, "geoms", [geom]):
+        if g.geom_type == "LineString" and g.length > 0.02:
+            out.append(g)
+        elif g.geom_type == "MultiLineString":
+            out += [x for x in g.geoms if x.length > 0.02]
+    return out
+
+
+def _shingles(rows, d):
+    """Small wedge along every tile row: vertical lip facing downhill + slope back to the roof."""
+    V, F, Cc = [], [], []
+    lip, back = 0.04, 0.15
+    for a, geom in rows:
+        nx, nz = SIDE_VEC[a]
+        for ln in _lines(geom):
+            pts = densify(list(ln.coords), 0.5)
+            base = len(V)
+            for x, z in pts:
+                h = SLOPE * d(x, z)
+                ux, uz = x - nx * back, z - nz * back           # uphill point
+                V += [(x, h, z), (x, h + lip, z), (ux, h + SLOPE * back + 0.002, uz)]
+            for k in range(len(pts) - 1):
+                A0, B0, C0 = base + 3 * k, base + 3 * k + 1, base + 3 * k + 2
+                A1, B1, C1 = A0 + 3, B0 + 3, C0 + 3
+                for tri, col in (((A0, A1, B1), C.ROOF_DARK), ((A0, B1, B0), C.ROOF_DARK),
+                                 ((B0, B1, C1), C.ROOF), ((B0, C1, C0), C.ROOF)):
+                    P = [np.array(V[q]) for q in tri]
+                    nrm = np.cross(P[1] - P[0], P[2] - P[0])
+                    if np.linalg.norm(nrm) < 1e-10:
+                        continue
+                    want = (nx, nz) if col == C.ROOF_DARK else None
+                    if want is not None and nrm[0] * nx + nrm[2] * nz < 0:
+                        tri = (tri[0], tri[2], tri[1])
+                    if want is None and nrm[1] < 0:
+                        tri = (tri[0], tri[2], tri[1])
+                    F.append(tri); Cc.append(col)
+    return Mesh(V, F, Cc)
+
+
+def _ridge_beams(ridges, d):
+    """Square ridge/hip caps along convex roof creases."""
+    parts = []
+    for geom in ridges:
+        for ln in _lines(geom):
+            pts = densify(list(ln.coords), 0.6)
+            for (x0, z0), (x1, z1) in zip(pts[:-1], pts[1:]):
+                p0 = np.array([x0, SLOPE * d(x0, z0) + 0.025, z0]); p1 = np.array([x1, SLOPE * d(x1, z1) + 0.025, z1])
+                parts.append(_rod(p0, p1, 0.07, C.ROOF_DARK))
+    return merge(*parts) if parts else Mesh()
+
+
+def _rod(p0, p1, r, color, seg=4):
+    """Prism of `seg` sides between two 3D points (diamond for seg=4)."""
+    axis = p1 - p0
+    L = np.linalg.norm(axis)
+    if L < 1e-6:
+        return Mesh()
+    u = axis / L
+    a = np.array([0, 1, 0]) if abs(u[1]) < 0.9 else np.array([1, 0, 0])
+    v1 = np.cross(u, a); v1 /= np.linalg.norm(v1)
+    v2 = np.cross(u, v1)
+    ring = [(math.cos(2 * math.pi * k / seg + math.pi / 4) * v1 + math.sin(2 * math.pi * k / seg + math.pi / 4) * v2) * r
+            for k in range(seg)]
+    V = [tuple(p0 + q) for q in ring] + [tuple(p1 + q) for q in ring]
+    F = []
+    for k in range(seg):
+        k1 = (k + 1) % seg
+        F += [(k, k1, seg + k1), (k, seg + k1, seg + k)]
+    F += [(0, k + 1, k) for k in range(1, seg - 1)] + [(seg, seg + k, seg + k + 1) for k in range(1, seg - 1)]
+    m = Mesh(V, F, np.full(len(F), color))
+    if m.volume() < 0:
+        m.f = m.f[:, ::-1]
+    return m
+
+
+def _le(a, b):
+    """Half-plane where side_plane(a) <= side_plane(b)."""
+    ax, az = SIDE_VEC[a]; bx, bz = SIDE_VEC[b]
+    if (ax, az) == (bx, bz):
+        return sbox(-9, -9, 9, 9)
+    return _halfplane((bx - ax, bz - az), 0.0)
 
 
 def _active_region(a, ext_orth, ext_diag, region):
-    """Where side plane a is the one that defines the roof (lowest term of the field)."""
+    """Where side plane a is the roof surface: some field term containing a is the minimum
+    of all terms, and inside a valley term max(a, b) plane a is the larger one."""
     nx, nz = SIDE_VEC[a]
-    act = region.intersection(_halfplane((-nx, -nz), CAP_D - 1))        # plane_a <= CAP_D
-    for b in ext_orth:
-        if b != a:
-            bx, bz = SIDE_VEC[b]                                         # plane_a <= plane_b
-            act = act.intersection(_halfplane((bx - nx, bz - nz), 0.0)) if (bx, bz) != (-nx, -nz) or True else act
-    for c, d in ext_diag:
-        if a in (c, d):
+    terms = [(s,) for s in ext_orth] + [tuple(p) for p in ext_diag]
+    out = []
+    for T in terms:
+        if a not in T:
             continue
-        cx, cz = SIDE_VEC[c]; dx, dz = SIDE_VEC[d]
-        act = act.intersection(_halfplane((cx - nx, cz - nz), 0.0).union(_halfplane((dx - nx, dz - nz), 0.0)))
-    return act.buffer(1e-6)
+        r = region.intersection(_halfplane((-nx, -nz), CAP_D - 1))          # a <= CAP
+        if len(T) == 2:
+            other = T[0] if T[1] == a else T[1]
+            r = r.intersection(_le(other, a))                               # a is the max
+        for U in terms:
+            if U == T:
+                continue
+            if len(U) == 1:
+                r = r.intersection(_le(a, U[0]))
+            else:
+                r = r.intersection(_le(a, U[0]).union(_le(a, U[1])))
+            if r.is_empty:
+                break
+        if not r.is_empty:
+            out.append(r)
+    return unary_union(out).buffer(1e-6) if out else sbox(0, 0, 0, 0).buffer(0)
 
 
 def _plane_eq_line(a, b, big):
@@ -365,3 +489,91 @@ def _plane_level_line(a, v, big):
     px, pz = nx * c, nz * c
     tx, tz = -nz, nx
     return LineString([(px - tx * big, pz - tz * big), (px + tx * big, pz + tz * big)])
+
+
+
+def dormer():
+    """Dormer for a long straight eave. Origin = wall line centre at the roof base height,
+    outside -Z (like wall pieces); needs the roof to reach full height behind it."""
+    from .walls import glass_window, slab as sl
+    zf, zb, w, eave, ridge = 0.38, 1.9, 0.48, 1.12, 1.6
+    hf = SLOPE * zf
+    parts = [sl(-w, w, hf - 0.12, eave, zf, zb, C.WALL),
+             sl(-w - 0.05, w + 0.05, hf - 0.15, hf - 0.02, zf - 0.04, zb, C.TRIM)]
+    parts += glass_window((-0.26, 0.26, hf + 0.12, eave - 0.12, False), z=zf - 0.01)
+    parts += [sl(-0.33, -0.26, hf + 0.05, eave - 0.05, zf - 0.04, zf, C.TRIM), sl(0.26, 0.33, hf + 0.05, eave - 0.05, zf - 0.04, zf, C.TRIM),
+              sl(-0.33, 0.33, eave - 0.12, eave - 0.05, zf - 0.04, zf, C.TRIM), sl(-0.36, 0.36, hf + 0.05, hf + 0.12, zf - 0.1, zf, C.TRIM)]
+    # gable front triangle
+    parts.append(_gable_tri(-w, w, eave, ridge, zf))
+    # little gable roof, ridge along Z
+    over = 0.12
+    for sgn in (-1, 1):
+        a = np.array([0.0, ridge + 0.05, zf - over]); b = np.array([sgn * (w + over), eave - 0.06, zf - over])
+        c = np.array([sgn * (w + over), eave - 0.06, zb]); dd = np.array([0.0, ridge + 0.05, zb])
+        parts.append(_quad_slab(a, b, c, dd, 0.06, C.ROOF if sgn > 0 else C.ROOF_DARK))
+    parts.append(_rod(np.array([0, ridge + 0.09, zf - over]), np.array([0, ridge + 0.09, zb]), 0.06, C.ROOF_DARK))
+    return merge(*parts)
+
+
+def _gable_tri(x0, x1, y0, y1, z):
+    from .walls import prism
+    tri = prism([(x0, y0), (x1, y0), ((x0 + x1) / 2, y1)], z, z + 0.08, C.WALL)
+    return tri
+
+
+def _quad_slab(a, b, c, d, t, color):
+    n = np.cross(b - a, d - a); n = n / np.linalg.norm(n)
+    if n[1] < 0:
+        n = -n
+    top = [a, b, c, d]
+    bot = [p - n * t for p in top]
+    V = [tuple(p) for p in top + bot]
+    F = [(0, 1, 2), (0, 2, 3), (4, 6, 5), (4, 7, 6), (0, 4, 5), (0, 5, 1), (1, 5, 6), (1, 6, 2), (2, 6, 7), (2, 7, 3), (3, 7, 4), (3, 4, 0)]
+    m = Mesh(V, F, np.full(len(F), color))
+    if m.volume() < 0:
+        m.f = m.f[:, ::-1]
+    return m
+
+
+def roof_ruin(seed=0):
+    """Charred rafters fallen into a burnt-out cell, roof shards, ash. Origin = cell centre, floor."""
+    rng = np.random.default_rng(seed)
+    parts = []
+    for k in range(int(rng.integers(3, 5))):
+        side = rng.integers(4)
+        t = rng.uniform(-0.7, 0.7)
+        sx, sz = [(t, -1), (1, t), (t, 1), (-1, t)][side]
+        p0 = np.array([sx * 0.9, rng.uniform(1.2, 2.2), sz * 0.9])
+        p1 = np.array([rng.uniform(-0.5, 0.5), 0.06, rng.uniform(-0.5, 0.5)])
+        p1 = p0 + (p1 - p0) * rng.uniform(0.75, 1.0)
+        parts.append(_rod(p0, p1, 0.07, C.TRIM_DARK))
+        tip = p0 + (p1 - p0) * 0.12
+        parts.append(_rod(p0, tip, 0.075, C.SOIL_DARK))
+    for _ in range(int(rng.integers(10, 16))):
+        x, z = rng.uniform(-0.8, 0.8), rng.uniform(-0.8, 0.8)
+        sh = box(rng.uniform(0.12, 0.22), 0.025, rng.uniform(0.1, 0.18), C.ROOF if rng.random() < 0.6 else C.ROOF_DARK)
+        parts.append(sh.rot("x", rng.uniform(-12, 12)).rot("y", rng.uniform(0, 180)).move(x, 0.1, z))
+    for _ in range(3):
+        x, z = rng.uniform(-0.6, 0.6), rng.uniform(-0.6, 0.6)
+        parts.append(cylinder(rng.uniform(0.2, 0.35), rng.uniform(0.15, 0.3), 0.03, 7, C.SOIL_DARK).move(x, 0.1, z))
+    return merge(*parts)
+
+
+def floor_ruin(seed=0):
+    rng = np.random.default_rng(seed)
+    parts = []
+    n = 8
+    for k in range(n):
+        z0 = -1 + 2 * k / n
+        if rng.random() < 0.25:
+            continue
+        L = rng.uniform(1.2, 2.0)
+        x0 = rng.uniform(-1, 1 - L)
+        col = C.TRIM_DARK if rng.random() < 0.35 else (C.WOOD if k % 2 else C.WOOD_LIGHT)
+        parts.append(slab(x0, x0 + L, 0.0, 0.08 + rng.uniform(-0.01, 0.02), z0, z0 + 2 / n - 0.01, col))
+    parts.append(slab(-1, 1, -0.06, 0.0, -1, 1, C.SOIL_DARK))
+    for _ in range(int(rng.integers(6, 10))):
+        r = rng.uniform(0.07, 0.16)
+        st = icosphere(r, 0, [C.STONE, C.PLINTH, C.WALL, C.STONE_DARK, C.WALL_DARK][int(rng.integers(5))]).jitter(rng, r * 0.25)
+        parts.append(st.scale(1, 0.7, 1).move(rng.uniform(-0.8, 0.8), 0.08 + r * 0.3, rng.uniform(-0.8, 0.8)))
+    return merge(*parts)

@@ -108,57 +108,126 @@ export function resolveTerrain(grid, catalog) {
 
 
 // ---------------------------------------------------------------- buildings ---
-// Building layer: '.' none, else storeys digit + style letter + optional door sides: 2t 1sS 3wNE
+// Building layer: '.' none; building = storeys digit + style letter + modifiers (door sides NESW,
+// x = ruined): 2t 1sS 3wNE 2tx. Free-standing wall = type (# castle, % castle ruin, + garden,
+// ! palisade) + style letter + optional G (gate) / T (tower): #s #sG #sT +t !l.
 const EDGE_ROT = { N: 0, W: 1, S: 2, E: 3 };
+const FORT_TYPES = { '#': 'castle', '%': 'castle_ruin', '+': 'garden', '!': 'palisade' };
 
 export function parseBuildings(text) {
   const t = buildingPart(text).trim();
   if (!t) return null;
-  return t.split('\n').filter(l => l.trim())
-    .map(l => l.trim().split(/\s+/).map(c => c === '.' ? null : [Number(c[0]), c[1], c.slice(2)]));
+  return t.split('\n').filter(l => l.trim()).map(l => l.trim().split(/\s+/).map(c => {
+    if (c === '.') return null;
+    if (FORT_TYPES[c[0]]) return ['f', FORT_TYPES[c[0]], c[1], c.slice(2)];
+    return ['b', Number(c[0]), c[1], c.slice(2)];
+  }));
 }
+
+const hash4 = (a, b, c, d) => (a * 7 + b * 13 + c * 5 + d * 11) % 10;
 
 export function resolveBuildings(bgrid, tgrid, catalog) {
   if (!bgrid) return [];
   const styles = Object.fromEntries(Object.entries(catalog.styles).map(([k, v]) => [v.letter, k]));
-  const SH = catalog.building.conventions.storey_height, TS = catalog.terrain.conventions.tile_size;
+  const famOf = Object.fromEntries(Object.entries(catalog.styles).map(([k, v]) => [k, v.family]));
+  const conv = catalog.building.conventions, SH = conv.storey_height, TS = catalog.terrain.conventions.tile_size;
   const LH = catalog.terrain.conventions.level_height, roofTable = catalog.building.roof.table;
-  const roofY = catalog.building.conventions.roof.y_offset;
+  const fortTables = catalog.building.fort.tables, roofY = conv.roof.y_offset;
   const H = bgrid.length, W = bgrid[0].length;
-  const storeys = (i, j) => (i >= 0 && i < W && j >= 0 && j < H && bgrid[j][i]) ? bgrid[j][i][0] : 0;
+  const cell = (i, j) => (i >= 0 && i < W && j >= 0 && j < H) ? bgrid[j][i] : null;
+  const bld = (i, j) => { const c = cell(i, j); return c && c[0] === 'b' ? c : null; };
+  const intact = (i, j) => { const c = bld(i, j); return c && !c[3].includes('x') ? c[1] : 0; };
+  const anyStoreys = (i, j) => { const c = bld(i, j); return c ? c[1] : 0; };
   const base = (i, j) => tgrid ? tgrid[j][i][0] * LH : 0;
+  const pathAt = (i, j) => !!tgrid && i >= 0 && i < W && j >= 0 && j < H && '=/'.includes(tgrid[j][i][1]);
   const out = [], pillars = new Map();
+  const add = (id, pos, rot, style, c) => out.push({ id, pos, rot, style, cell: c });
+  const pkey = (x, z, k) => `${x},${z},${k}`;
   for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
-    const b = bgrid[j][i];
-    if (!b) continue;
-    const [n, st, doors] = b, style = styles[st], y0 = base(i, j), cx = i * TS, cz = j * TS;
-    for (let k = 0; k < n; k++) {
-      out.push({ id: k === 0 ? 'bld_floor_ground' : 'bld_floor_upper', pos: [cx, y0 + k * SH, cz], rot: 0, style, cell: [i, j] });
+    const c = cell(i, j);
+    if (!c) continue;
+    const y0 = base(i, j), cx = i * TS, cz = j * TS;
+    if (c[0] === 'f') {
+      const [, ftype, st, mods] = c, style = styles[st];
+      let m = 0;
+      ORDER.forEach((d, b) => { if (cell(i + DIRS[d][0], j + DIRS[d][1])) m |= 1 << b; });
+      let id, rot;
+      if (mods.includes('T') && ftype === 'castle') [id, rot] = fortTables.castle_tower[m];
+      else if (mods.includes('G') && ftype !== 'castle_ruin' && (m === 5 || m === 10)) [id, rot] = [`fort_${ftype}_gate`, m === 5 ? 0 : 1];
+      else [id, rot] = fortTables[ftype][m];
+      add(id, [cx, y0, cz], rot, style, [i, j]);
+      continue;
+    }
+    const [, n, st, mods] = c, style = styles[st], fam = famOf[style];
+    const doors = [...mods].filter(d => 'NESW'.includes(d));
+    if (mods.includes('x')) {
+      add('bld_floor_ruin', [cx, y0, cz], 0, style, [i, j]);
       ORDER.forEach((d, si) => {
         const [dx, dz] = DIRS[d];
-        if (storeys(i + dx, j + dz) > k) return;
-        const kind = (k === 0 && doors.includes(d)) ? 'door' : ((i * 3 + j * 5 + si + k) % 3 === 0 ? 'plain' : 'window');
-        out.push({ id: `bld_wall_${kind}_${k === 0 ? 'ground' : 'upper'}`, pos: [cx + dx * TS / 2, y0 + k * SH, cz + dz * TS / 2],
-                   rot: EDGE_ROT[d], style, cell: [i, j] });
+        if (anyStoreys(i + dx, j + dz)) return;
+        const h = hash4(i, j, si, 0);
+        const v = (n >= 2 ? ['a', 'b', 'tall'] : ['a', 'b', 'c'])[h % 3];
+        add(`bld_${fam}_ruin_${v}`, [cx + dx * TS / 2, y0, cz + dz * TS / 2], EDGE_ROT[d], style, [i, j]);
         const [tx, tz] = [-dz, dx];
-        for (const sgn of [-1, 1]) {
-          const key = `${2 * i + dx + sgn * tx},${2 * j + dz + sgn * tz},${k}`;
-          if (!pillars.has(key)) pillars.set(key, [style, y0]);
+        for (const sg of [-1, 1]) {
+          const key = pkey(2 * i + dx + sg * tx, 2 * j + dz + sg * tz, -1);
+          if (!pillars.has(key)) pillars.set(key, [style, y0, fam]);
+        }
+      });
+      if ((i + j) % 2 === 0) add('roof_ruin_' + ((i * 3 + j) % 4 < 2 ? 'a' : 'b'), [cx, y0, cz], (i + 2 * j) % 4, style, [i, j]);
+      if ((i * 3 + j) % 3 === 0) add('rubble_large', [cx + 0.2, y0, cz - 0.1], (i + j) % 4, style, [i, j]);
+      continue;
+    }
+    for (let k = 0; k < n; k++) {
+      add(k === 0 ? 'bld_floor_ground' : 'bld_floor_upper', [cx, y0 + k * SH, cz], 0, style, [i, j]);
+      ORDER.forEach((d, si) => {
+        const [dx, dz] = DIRS[d];
+        if (intact(i + dx, j + dz) > k) return;
+        const h = hash4(i, j, si, k), facing = pathAt(i + dx, j + dz);
+        let kind;
+        if (k === 0) {
+          if (doors.includes(d)) kind = (i * 3 + j) % 4 === 0 ? 'door_double' : 'door';
+          else if (facing && h < 4) kind = 'shop';
+          else if (h < 2) kind = 'plain';
+          else if (h < 7) kind = 'window';
+          else kind = 'window2';
+        } else {
+          if (facing && h < 3) kind = 'balcony';
+          else if (h < 2) kind = 'plain';
+          else if (h < 7) kind = 'window';
+          else kind = 'window2';
+        }
+        add(`bld_${fam}_wall_${kind}_${k === 0 ? 'ground' : 'upper'}`, [cx + dx * TS / 2, y0 + k * SH, cz + dz * TS / 2], EDGE_ROT[d], style, [i, j]);
+        const [tx, tz] = [-dz, dx];
+        for (const sg of [-1, 1]) {
+          const key = pkey(2 * i + dx + sg * tx, 2 * j + dz + sg * tz, k);
+          if (!pillars.has(key)) pillars.set(key, [style, y0, fam]);
         }
       });
     }
     let m = 0;
-    NB8.forEach(([dx, dz], bit) => { if (storeys(i + dx, j + dz) >= n) m |= 1 << bit; });
+    NB8.forEach(([dx, dz], bit) => { if (intact(i + dx, j + dz) >= n) m |= 1 << bit; });
     const [rid, rr] = roofTable[m];
-    out.push({ id: rid, pos: [cx, y0 + n * SH + roofY, cz], rot: rr, style, cell: [i, j] });
+    add(rid, [cx, y0 + n * SH + roofY, cz], rr, style, [i, j]);
+    ORDER.forEach((d, si) => {
+      const [dx, dz] = DIRS[d], [tx, tz] = [-dz, dx];
+      if (intact(i + dx, j + dz) < n && intact(i + tx, j + tz) >= n && intact(i - tx, j - tz) >= n
+          && intact(i - dx, j - dz) >= n && (i * 5 + j * 3 + si) % 3 === 0)
+        add('dormer', [cx + dx * TS / 2, y0 + n * SH + roofY, cz + dz * TS / 2], EDGE_ROT[d], style, [i, j]);
+    });
   }
   const keys = [...pillars.keys()].map(k => k.split(',').map(Number))
     .sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
   for (const [vx, vz, k] of keys) {
-    const [style, y0] = pillars.get(`${vx},${vz},${k}`);
-    const top = pillars.has(`${vx},${vz},${k + 1}`) ? '' : '_top';
-    out.push({ id: (k === 0 ? 'bld_pillar_ground' : 'bld_pillar_upper') + top, pos: [vx * TS / 2, y0 + k * SH, vz * TS / 2],
-               rot: 0, style, cell: [Math.floor(vx / 2), Math.floor(vz / 2)] });
+    const [style, y0, fam] = pillars.get(pkey(vx, vz, k));
+    const c = [Math.floor(vx / 2), Math.floor(vz / 2)];
+    if (k < 0) {
+      if (pillars.has(pkey(vx, vz, 0))) continue;
+      out.push({ id: `bld_${fam}_ruin_pillar`, pos: [vx * TS / 2, y0, vz * TS / 2], rot: 0, style, cell: c });
+      continue;
+    }
+    const top = pillars.has(pkey(vx, vz, k + 1)) ? '' : '_top';
+    out.push({ id: `bld_${fam}_pillar_${k === 0 ? 'ground' : 'upper'}${top}`, pos: [vx * TS / 2, y0 + k * SH, vz * TS / 2], rot: 0, style, cell: c });
   }
   return out;
 }

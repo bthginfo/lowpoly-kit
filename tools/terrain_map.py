@@ -232,9 +232,13 @@ def random_map(rng, W=12, H=10):
 EDGE_ROT = {"N": 0, "W": 1, "S": 2, "E": 3}
 
 
+FORT_TYPES = {"#": "castle", "%": "castle_ruin", "+": "garden", "!": "palisade"}
+
+
 def parse_buildings(text):
-    """Building layer: '.' = none, else storeys digit + style letter + optional door sides,
-    e.g. 2t  1sS  3wNE."""
+    """Building layer: '.' none; building = storeys digit + style letter + modifiers (door sides
+    NESW, x = ruined), e.g. 2t 1sS 3wNE 2tx; free-standing wall = type (# castle, % castle ruin,
+    + garden, ! palisade) + style letter + optional G (gate) / T (tower), e.g. #s #sG #sT +t !l."""
     text = split_layers(text)[1]
     rows = [ln.split() for ln in text.strip().splitlines() if ln.strip()]
     if not rows:
@@ -243,9 +247,18 @@ def parse_buildings(text):
     for row in rows:
         r = []
         for c in row:
-            r.append(None if c == "." else (int(c[0]), c[1], c[2:]))
+            if c == ".":
+                r.append(None)
+            elif c[0] in FORT_TYPES:
+                r.append(("f", FORT_TYPES[c[0]], c[1], c[2:]))
+            else:
+                r.append(("b", int(c[0]), c[1], c[2:]))
         out.append(r)
     return out
+
+
+def _hash(*v):
+    return (v[0] * 7 + v[1] * 13 + v[2] * 5 + v[3] * 11) % 10
 
 
 def resolve_buildings(bgrid, tgrid, catalog):
@@ -253,61 +266,139 @@ def resolve_buildings(bgrid, tgrid, catalog):
     if not bgrid:
         return []
     styles = {v["letter"]: k for k, v in catalog["styles"].items()}
+    fam_of = {k: v["family"] for k, v in catalog["styles"].items()}
     conv = catalog["building"]["conventions"]
     SH, TS = conv["storey_height"], catalog["terrain"]["conventions"]["tile_size"]
     LH = catalog["terrain"]["conventions"]["level_height"]
     roof_table = catalog["building"]["roof"]["table"]
+    fort_tables = catalog["building"]["fort"]["tables"]
     roof_y = conv["roof"]["y_offset"]
     H, W = len(bgrid), len(bgrid[0])
 
-    def storeys(i, j):
-        if 0 <= i < W and 0 <= j < H and bgrid[j][i]:
-            return bgrid[j][i][0]
-        return 0
+    def cell(i, j):
+        return bgrid[j][i] if 0 <= i < W and 0 <= j < H else None
+
+    def bld(i, j):
+        c = cell(i, j)
+        return c if c and c[0] == "b" else None
+
+    def intact(i, j):
+        c = bld(i, j)
+        return c[1] if c and "x" not in c[3] else 0
+
+    def any_storeys(i, j):
+        c = bld(i, j)
+        return c[1] if c else 0
 
     def base(i, j):
         return tgrid[j][i][0] * LH if tgrid else 0.0
 
+    def path_at(i, j):
+        return bool(tgrid) and 0 <= i < W and 0 <= j < H and tgrid[j][i][1] in "=/"
+
     out, pillars = [], {}
+
+    def add(pid, pos, rot, style, ij):
+        out.append({"id": pid, "pos": tuple(pos), "rot": rot, "style": style, "cell": ij})
+
     for j in range(H):
         for i in range(W):
-            b = bgrid[j][i]
-            if not b:
+            c = cell(i, j)
+            if not c:
                 continue
-            n, st, doors = b
-            style = styles[st]
             y0 = base(i, j)
             cx, cz = i * TS, j * TS
-            for k in range(n):
-                out.append({"id": "bld_floor_ground" if k == 0 else "bld_floor_upper",
-                            "pos": (cx, y0 + k * SH, cz), "rot": 0, "style": style, "cell": (i, j)})
+            if c[0] == "f":
+                _, ftype, st, mods = c
+                style = styles[st]
+                m = 0
+                for b, d in enumerate(ORDER):
+                    if cell(i + DIRS[d][0], j + DIRS[d][1]):
+                        m |= 1 << b
+                if "T" in mods and ftype == "castle":
+                    pid, rot = fort_tables["castle_tower"][str(m)]
+                elif "G" in mods and ftype != "castle_ruin" and m in (5, 10):
+                    pid, rot = f"fort_{ftype}_gate", (0 if m == 5 else 1)
+                else:
+                    pid, rot = fort_tables[ftype][str(m)]
+                add(pid, (cx, y0, cz), rot, style, (i, j))
+                continue
+            _, n, st, mods = c
+            style, fam = styles[st], fam_of[styles[st]]
+            doors = [d for d in mods if d in "NESW"]
+            if "x" in mods:                                    # ---------- ruin
+                add("bld_floor_ruin", (cx, y0, cz), 0, style, (i, j))
                 for si, d in enumerate(ORDER):
                     dx, dz = DIRS[d]
-                    if storeys(i + dx, j + dz) > k:
+                    if any_storeys(i + dx, j + dz):
                         continue
-                    if k == 0 and d in doors:
-                        kind = "door"
-                    else:
-                        kind = "plain" if (i * 3 + j * 5 + si + k) % 3 == 0 else "window"
-                    out.append({"id": f"bld_wall_{kind}_{'ground' if k == 0 else 'upper'}",
-                                "pos": (cx + dx * TS / 2, y0 + k * SH, cz + dz * TS / 2), "rot": EDGE_ROT[d],
-                                "style": style, "cell": (i, j)})
-                    # endpoints of this wall get pillars
+                    h = _hash(i, j, si, 0)
+                    var = (["a", "b", "tall"] if n >= 2 else ["a", "b", "c"])[h % 3]
+                    add(f"bld_{fam}_ruin_{var}", (cx + dx * TS / 2, y0, cz + dz * TS / 2), EDGE_ROT[d], style, (i, j))
                     tx, tz = -dz, dx
                     for sgn in (-1, 1):
-                        vx = 2 * i + dx + sgn * tx       # vertex in half-cell units
-                        vz = 2 * j + dz + sgn * tz
-                        pillars.setdefault((vx, vz, k), (style, y0))
+                        pillars.setdefault((2 * i + dx + sgn * tx, 2 * j + dz + sgn * tz, -1), (style, y0, fam))
+                if (i + j) % 2 == 0:
+                    add("roof_ruin_" + ("a" if (i * 3 + j) % 4 < 2 else "b"), (cx, y0, cz), (i + 2 * j) % 4, style, (i, j))
+                if (i * 3 + j) % 3 == 0:
+                    add("rubble_large", (cx + 0.2, y0, cz - 0.1), (i + j) % 4, style, (i, j))
+                continue
+            for k in range(n):                                 # ---------- intact
+                add("bld_floor_ground" if k == 0 else "bld_floor_upper", (cx, y0 + k * SH, cz), 0, style, (i, j))
+                for si, d in enumerate(ORDER):
+                    dx, dz = DIRS[d]
+                    if intact(i + dx, j + dz) > k:
+                        continue
+                    h = _hash(i, j, si, k)
+                    facing_path = path_at(i + dx, j + dz)
+                    if k == 0:
+                        if d in doors:
+                            kind = "door_double" if (i * 3 + j) % 4 == 0 else "door"
+                        elif facing_path and h < 4:
+                            kind = "shop"
+                        elif h < 2:
+                            kind = "plain"
+                        elif h < 7:
+                            kind = "window"
+                        else:
+                            kind = "window2"
+                    else:
+                        if facing_path and h < 3:
+                            kind = "balcony"
+                        elif h < 2:
+                            kind = "plain"
+                        elif h < 7:
+                            kind = "window"
+                        else:
+                            kind = "window2"
+                    lvl = "ground" if k == 0 else "upper"
+                    add(f"bld_{fam}_wall_{kind}_{lvl}", (cx + dx * TS / 2, y0 + k * SH, cz + dz * TS / 2),
+                        EDGE_ROT[d], style, (i, j))
+                    tx, tz = -dz, dx
+                    for sgn in (-1, 1):
+                        pillars.setdefault((2 * i + dx + sgn * tx, 2 * j + dz + sgn * tz, k), (style, y0, fam))
             m = 0
             for bit, (dx, dz) in enumerate(NB8):
-                if storeys(i + dx, j + dz) >= n:
+                if intact(i + dx, j + dz) >= n:
                     m |= 1 << bit
             rid, rr = roof_table[str(m)]
-            out.append({"id": rid, "pos": (cx, y0 + n * SH + roof_y, cz), "rot": rr, "style": style, "cell": (i, j)})
-    for (vx, vz, k), (style, y0) in sorted(pillars.items()):
+            add(rid, (cx, y0 + n * SH + roof_y, cz), rr, style, (i, j))
+            for si, d in enumerate(ORDER):                       # dormers on long straight eaves
+                dx, dz = DIRS[d]
+                tx, tz = -dz, dx
+                if (intact(i + dx, j + dz) < n and intact(i + tx, j + tz) >= n and intact(i - tx, j - tz) >= n
+                        and intact(i - dx, j - dz) >= n and (i * 5 + j * 3 + si) % 3 == 0):
+                    add("dormer", (cx + dx * TS / 2, y0 + n * SH + roof_y, cz + dz * TS / 2), EDGE_ROT[d], style, (i, j))
+    for (vx, vz, k), (style, y0, fam) in sorted(pillars.items()):
+        if k < 0:
+            if (vx, vz, 0) in pillars:
+                continue
+            pid = f"bld_{fam}_ruin_pillar"
+            out.append({"id": pid, "pos": (vx * TS / 2, y0, vz * TS / 2), "rot": 0, "style": style, "cell": (vx // 2, vz // 2)})
+            continue
         top = "" if (vx, vz, k + 1) in pillars else "_top"
-        out.append({"id": ("bld_pillar_ground" if k == 0 else "bld_pillar_upper") + top,
-                    "pos": (vx * TS / 2, y0 + k * SH, vz * TS / 2), "rot": 0, "style": style,
+        pid = f"bld_{fam}_pillar_{'ground' if k == 0 else 'upper'}{top}"
+        out.append({"id": pid, "pos": (vx * TS / 2, y0 + k * SH, vz * TS / 2), "rot": 0, "style": style,
                     "cell": (vx // 2, vz // 2)})
     return out
 
@@ -319,10 +410,20 @@ def random_buildings(rng, grid):
     for _ in range(rng.randint(1, 4)):
         cx, cy = rng.randrange(W), rng.randrange(H)
         n, st = rng.randint(1, 3), rng.choice("tsawl")
+        ruin = "x" if rng.random() < 0.25 else ""
         for _ in range(rng.randint(1, 6)):
             if grid[cy][cx][1] == ".":
                 doors = "".join(d for d in "NESW" if rng.random() < 0.2)
-                b[cy][cx] = f"{max(1, n - rng.randint(0, 1))}{st}{doors}"
+                b[cy][cx] = f"{max(1, n - rng.randint(0, 1))}{st}{doors}{ruin}"
+            d = DIRS[rng.choice(ORDER)]
+            cx, cy = max(0, min(W - 1, cx + d[0])), max(0, min(H - 1, cy + d[1]))
+    for _ in range(rng.randint(0, 3)):                      # free-standing walls
+        cx, cy = rng.randrange(W), rng.randrange(H)
+        t, st = rng.choice("#%+!"), rng.choice("tsawl")
+        for _ in range(rng.randint(2, 8)):
+            if b[cy][cx] == "." and grid[cy][cx][1] == ".":
+                mod = rng.choice(["", "", "", "G", "T" if t == "#" else ""])
+                b[cy][cx] = f"{t}{st}{mod}"
             d = DIRS[rng.choice(ORDER)]
             cx, cy = max(0, min(W - 1, cx + d[0])), max(0, min(H - 1, cy + d[1]))
     return "\n".join(" ".join(r) for r in b)

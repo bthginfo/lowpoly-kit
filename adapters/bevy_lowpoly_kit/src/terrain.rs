@@ -234,13 +234,25 @@ pub fn resolve(grid: &[Vec<Cell>], info: &TerrainInfo, biomes: &HashMap<String, 
 
 // ---------------------------------------------------------------- buildings ---
 
-/// Building layer cell: storeys, style letter, door sides.
-pub type BuildingCell = Option<(u8, char, String)>;
+/// Building layer cell.
+#[derive(Debug, Clone, PartialEq)]
+pub enum BuildingCell {
+    /// storeys, style letter, modifiers (door sides NESW, `x` = ruined)
+    Building(u8, char, String),
+    /// fort type (castle, castle_ruin, garden, palisade), style letter, modifiers (G gate, T tower)
+    Fort(String, char, String),
+}
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct BuildingInfo {
     pub conventions: BuildingConventions,
     pub roof: AutotileSet,
+    pub fort: FortInfo,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct FortInfo {
+    pub tables: HashMap<String, HashMap<String, (String, u8)>>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -254,16 +266,17 @@ pub struct RoofInfo {
     pub y_offset: f32,
 }
 
-/// A building style: palette per season.
+/// A building style: palette per season and the building tradition (wall family).
 #[derive(Debug, Clone, Deserialize)]
 pub struct StyleInfo {
     pub letter: String,
     pub name: String,
+    pub family: String,
     pub palettes: HashMap<String, String>,
     pub emissive: HashMap<String, String>,
 }
 
-/// One building piece (wall, pillar, floor, roof) in world units.
+/// One building piece (wall, pillar, floor, roof, fort ...) in world units.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PiecePlacement {
     pub id: String,
@@ -272,8 +285,12 @@ pub struct PiecePlacement {
     pub style: String,
 }
 
-/// Building layer after a line `---`: `.` none, else storeys digit + style letter + door sides.
-pub fn parse_buildings(text: &str) -> Vec<Vec<BuildingCell>> {
+fn fort_type(c: char) -> Option<&'static str> {
+    match c { '#' => Some("castle"), '%' => Some("castle_ruin"), '+' => Some("garden"), '!' => Some("palisade"), _ => None }
+}
+
+/// Building layer after a line `---` (see the module docs of the map format).
+pub fn parse_buildings(text: &str) -> Vec<Vec<Option<BuildingCell>>> {
     let Some(part) = text.split("\n---").nth(1) else { return Vec::new() };
     part.lines()
         .filter(|l| !l.trim().is_empty())
@@ -282,81 +299,159 @@ pub fn parse_buildings(text: &str) -> Vec<Vec<BuildingCell>> {
                 .map(|c| {
                     if c == "." { return None; }
                     let mut ch = c.chars();
-                    let n = ch.next().unwrap().to_digit(10).unwrap() as u8;
+                    let first = ch.next().unwrap();
                     let st = ch.next().unwrap();
-                    Some((n, st, ch.collect()))
+                    let mods: String = ch.collect();
+                    Some(match fort_type(first) {
+                        Some(t) => BuildingCell::Fort(t.to_string(), st, mods),
+                        None => BuildingCell::Building(first.to_digit(10).unwrap() as u8, st, mods),
+                    })
                 })
                 .collect()
         })
         .collect()
 }
 
+fn hash4(a: i32, b: i32, c: i32, d: i32) -> i32 { (a * 7 + b * 13 + c * 5 + d * 11).rem_euclid(10) }
+
 pub fn resolve_buildings(
-    bgrid: &[Vec<BuildingCell>],
+    bgrid: &[Vec<Option<BuildingCell>>],
     tgrid: &[Vec<Cell>],
     terrain: &TerrainInfo,
     building: &BuildingInfo,
     styles: &HashMap<String, StyleInfo>,
 ) -> Vec<PiecePlacement> {
     if bgrid.is_empty() { return Vec::new(); }
-    let by_letter: HashMap<char, &str> = styles.iter()
-        .map(|(k, v)| (v.letter.chars().next().unwrap(), k.as_str())).collect();
+    let by_letter: HashMap<char, &str> = styles.iter().map(|(k, v)| (v.letter.chars().next().unwrap(), k.as_str())).collect();
     let sh = building.conventions.storey_height;
     let ts = terrain.conventions.tile_size;
     let lh = terrain.conventions.level_height;
     let roof_y = building.conventions.roof.y_offset;
     let h = bgrid.len() as i32;
     let w = bgrid[0].len() as i32;
-    let storeys = |i: i32, j: i32| -> u8 {
-        if i >= 0 && i < w && j >= 0 && j < h {
-            bgrid[j as usize][i as usize].as_ref().map(|c| c.0).unwrap_or(0)
-        } else { 0 }
+    let cell = |i: i32, j: i32| -> Option<&BuildingCell> {
+        if i >= 0 && i < w && j >= 0 && j < h { bgrid[j as usize][i as usize].as_ref() } else { None }
+    };
+    let intact = |i: i32, j: i32| -> u8 {
+        match cell(i, j) { Some(BuildingCell::Building(n, _, m)) if !m.contains('x') => *n, _ => 0 }
+    };
+    let any_storeys = |i: i32, j: i32| -> u8 {
+        match cell(i, j) { Some(BuildingCell::Building(n, _, _)) => *n, _ => 0 }
     };
     let base = |i: i32, j: i32| -> f32 {
         tgrid.get(j as usize).and_then(|r| r.get(i as usize)).map(|c| c.0 as f32 * lh).unwrap_or(0.0)
     };
+    let path_at = |i: i32, j: i32| -> bool {
+        tgrid.get(j as usize).and_then(|r| r.get(i as usize)).is_some_and(|c| matches!(c.1, '=' | '/')) && i >= 0 && j >= 0
+    };
     let edge_rot = |d: char| -> u8 { match d { 'N' => 0, 'W' => 1, 'S' => 2, _ => 3 } };
     let mut out = Vec::new();
-    let mut pillars: std::collections::BTreeMap<(i32, i32, u8), (String, f32)> = Default::default();
+    let mut pillars: std::collections::BTreeMap<(i32, i32, i32), (String, f32, String)> = Default::default();
+    let add = |out: &mut Vec<PiecePlacement>, id: String, pos: [f32; 3], rot: u8, style: &str| {
+        out.push(PiecePlacement { id, pos, rot, style: style.to_string() });
+    };
     for j in 0..h {
         for i in 0..w {
-            let Some((n, st, doors)) = &bgrid[j as usize][i as usize] else { continue };
-            let style = by_letter[st].to_string();
+            let Some(c) = cell(i, j) else { continue };
             let y0 = base(i, j);
             let (cx, cz) = (i as f32 * ts, j as f32 * ts);
-            for k in 0..*n {
-                let fid = if k == 0 { "bld_floor_ground" } else { "bld_floor_upper" };
-                out.push(PiecePlacement { id: fid.into(), pos: [cx, y0 + k as f32 * sh, cz], rot: 0, style: style.clone() });
-                for (si, &d) in ORDER.iter().enumerate() {
-                    let (dx, dz) = dir(d);
-                    if storeys(i + dx, j + dz) > k { continue; }
-                    let kind = if k == 0 && doors.contains(d) { "door" }
-                        else if (i * 3 + j * 5 + si as i32 + k as i32) % 3 == 0 { "plain" } else { "window" };
-                    let lvl = if k == 0 { "ground" } else { "upper" };
-                    out.push(PiecePlacement {
-                        id: format!("bld_wall_{kind}_{lvl}"),
-                        pos: [cx + dx as f32 * ts / 2.0, y0 + k as f32 * sh, cz + dz as f32 * ts / 2.0],
-                        rot: edge_rot(d), style: style.clone(),
-                    });
-                    let (tx, tz) = (-dz, dx);
-                    for sgn in [-1, 1] {
-                        let key = (2 * i + dx + sgn * tx, 2 * j + dz + sgn * tz, k);
-                        pillars.entry(key).or_insert((style.clone(), y0));
+            match c {
+                BuildingCell::Fort(ftype, st, mods) => {
+                    let style = by_letter[st];
+                    let mut m = 0u8;
+                    for (b, &d) in ORDER.iter().enumerate() {
+                        if cell(i + dir(d).0, j + dir(d).1).is_some() { m |= 1 << b; }
+                    }
+                    let (id, rot) = if mods.contains('T') && ftype == "castle" {
+                        building.fort.tables["castle_tower"][&m.to_string()].clone()
+                    } else if mods.contains('G') && ftype != "castle_ruin" && (m == 5 || m == 10) {
+                        (format!("fort_{ftype}_gate"), if m == 5 { 0 } else { 1 })
+                    } else {
+                        building.fort.tables[ftype.as_str()][&m.to_string()].clone()
+                    };
+                    add(&mut out, id, [cx, y0, cz], rot, style);
+                }
+                BuildingCell::Building(n, st, mods) => {
+                    let n = *n;
+                    let style = by_letter[st];
+                    let fam = styles[style].family.as_str();
+                    if mods.contains('x') {
+                        add(&mut out, "bld_floor_ruin".into(), [cx, y0, cz], 0, style);
+                        for (si, &d) in ORDER.iter().enumerate() {
+                            let (dx, dz) = dir(d);
+                            if any_storeys(i + dx, j + dz) > 0 { continue; }
+                            let hh = hash4(i, j, si as i32, 0);
+                            let vars = if n >= 2 { ["a", "b", "tall"] } else { ["a", "b", "c"] };
+                            add(&mut out, format!("bld_{fam}_ruin_{}", vars[(hh % 3) as usize]),
+                                [cx + dx as f32 * ts / 2.0, y0, cz + dz as f32 * ts / 2.0], edge_rot(d), style);
+                            let (tx, tz) = (-dz, dx);
+                            for sg in [-1, 1] {
+                                pillars.entry((2 * i + dx + sg * tx, 2 * j + dz + sg * tz, -1))
+                                    .or_insert((style.to_string(), y0, fam.to_string()));
+                            }
+                        }
+                        if (i + j) % 2 == 0 {
+                            let v = if (i * 3 + j) % 4 < 2 { "a" } else { "b" };
+                            add(&mut out, format!("roof_ruin_{v}"), [cx, y0, cz], ((i + 2 * j) % 4) as u8, style);
+                        }
+                        if (i * 3 + j) % 3 == 0 {
+                            add(&mut out, "rubble_large".into(), [cx + 0.2, y0, cz - 0.1], ((i + j) % 4) as u8, style);
+                        }
+                        continue;
+                    }
+                    for k in 0..n {
+                        let fid = if k == 0 { "bld_floor_ground" } else { "bld_floor_upper" };
+                        add(&mut out, fid.into(), [cx, y0 + k as f32 * sh, cz], 0, style);
+                        for (si, &d) in ORDER.iter().enumerate() {
+                            let (dx, dz) = dir(d);
+                            if intact(i + dx, j + dz) > k { continue; }
+                            let hh = hash4(i, j, si as i32, k as i32);
+                            let facing = path_at(i + dx, j + dz);
+                            let kind = if k == 0 {
+                                if mods.contains(d) { if (i * 3 + j) % 4 == 0 { "door_double" } else { "door" } }
+                                else if facing && hh < 4 { "shop" }
+                                else if hh < 2 { "plain" } else if hh < 7 { "window" } else { "window2" }
+                            } else if facing && hh < 3 { "balcony" }
+                            else if hh < 2 { "plain" } else if hh < 7 { "window" } else { "window2" };
+                            let lvl = if k == 0 { "ground" } else { "upper" };
+                            add(&mut out, format!("bld_{fam}_wall_{kind}_{lvl}"),
+                                [cx + dx as f32 * ts / 2.0, y0 + k as f32 * sh, cz + dz as f32 * ts / 2.0], edge_rot(d), style);
+                            let (tx, tz) = (-dz, dx);
+                            for sg in [-1, 1] {
+                                pillars.entry((2 * i + dx + sg * tx, 2 * j + dz + sg * tz, k as i32))
+                                    .or_insert((style.to_string(), y0, fam.to_string()));
+                            }
+                        }
+                    }
+                    let mut m = 0u8;
+                    for (bit, (dx, dz)) in NB8.iter().enumerate() {
+                        if intact(i + dx, j + dz) >= n { m |= 1 << bit; }
+                    }
+                    let (rid, rr) = building.roof.table[&m.to_string()].clone();
+                    add(&mut out, rid.unwrap(), [cx, y0 + n as f32 * sh + roof_y, cz], rr, style);
+                    for (si, &d) in ORDER.iter().enumerate() {
+                        let (dx, dz) = dir(d);
+                        let (tx, tz) = (-dz, dx);
+                        if intact(i + dx, j + dz) < n && intact(i + tx, j + tz) >= n && intact(i - tx, j - tz) >= n
+                            && intact(i - dx, j - dz) >= n && (i * 5 + j * 3 + si as i32) % 3 == 0 {
+                            add(&mut out, "dormer".into(), [cx + dx as f32 * ts / 2.0, y0 + n as f32 * sh + roof_y, cz + dz as f32 * ts / 2.0],
+                                edge_rot(d), style);
+                        }
                     }
                 }
             }
-            let mut m = 0u8;
-            for (bit, (dx, dz)) in NB8.iter().enumerate() {
-                if storeys(i + dx, j + dz) >= *n { m |= 1 << bit; }
-            }
-            let (rid, rr) = building.roof.table[&m.to_string()].clone();
-            out.push(PiecePlacement { id: rid.unwrap(), pos: [cx, y0 + *n as f32 * sh + roof_y, cz], rot: rr, style: style.clone() });
         }
     }
-    for (&(vx, vz, k), (style, y0)) in pillars.iter() {
+    for (&(vx, vz, k), (style, y0, fam)) in pillars.iter() {
+        if k < 0 {
+            if pillars.contains_key(&(vx, vz, 0)) { continue; }
+            out.push(PiecePlacement { id: format!("bld_{fam}_ruin_pillar"), pos: [vx as f32 * ts / 2.0, *y0, vz as f32 * ts / 2.0], rot: 0, style: style.clone() });
+            continue;
+        }
         let top = if pillars.contains_key(&(vx, vz, k + 1)) { "" } else { "_top" };
-        let id = format!("{}{}", if k == 0 { "bld_pillar_ground" } else { "bld_pillar_upper" }, top);
-        out.push(PiecePlacement { id, pos: [vx as f32 * ts / 2.0, y0 + k as f32 * sh, vz as f32 * ts / 2.0], rot: 0, style: style.clone() });
+        let lvl = if k == 0 { "ground" } else { "upper" };
+        out.push(PiecePlacement { id: format!("bld_{fam}_pillar_{lvl}{top}"),
+            pos: [vx as f32 * ts / 2.0, y0 + k as f32 * sh, vz as f32 * ts / 2.0], rot: 0, style: style.clone() });
     }
     out
 }
