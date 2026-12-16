@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Lowpoly Kit – Welt</title>
-<meta name="claude:search" content="Interaktive 3D-Vorschau einer selbst generierten Low-Poly-Asset-Library: eine Diorama-Welt aus nahtlosen Kacheln mit neun Biomen (Wiese, Wald, Wüste, Savanne, Schnee, Sumpf, Gebirge, Vulkan mit Lava, Meer und Strand) und einem modularen Dorf aus Fachwerk-, Stein-, Lehm-, Mediterran- und Holzhäusern mit automatisch berechneten Walmdächern. Man dreht und zoomt, tippt Teile an und wechselt die Jahreszeit; dazu ein Katalog aller Modelle. Flat-shaded Spielgrafik wie ein Tile-Kit im Asset-Store.">
+<meta name="claude:search" content="Interaktive 3D-Vorschau einer selbst generierten Low-Poly-Asset-Library: eine Diorama-Welt aus nahtlosen Kacheln mit neun Biomen (Wiese, Wald, Wüste, Savanne, Schnee, Sumpf, Gebirge, Vulkan mit Lava, Meer und Strand) und modularen Städten aus 16 Baustilen aller Epochen und Regionen (Fachwerk, Stein, Orient, Kasbah, Japan, China, Antike, Gründerzeit-Backstein, Moderne, Tropen-Bambus) mit automatisch berechneten Dächern, dazu Wahrzeichen wie Pagode, Minarett, Kuppelbau, Tempel, Windmühle, Leuchtturm, Jurte und Iglu. Man dreht und zoomt, tippt Teile an und wechselt die Jahreszeit; dazu ein Katalog aller Modelle. Flat-shaded Spielgrafik wie ein Tile-Kit im Asset-Store.">
 <style>
   :root { --bg:#eef1ea; --ink:#22271f; --muted:#6b7266; --card:rgba(255,255,255,.86); --accent:#4f8a3c; }
   * { box-sizing:border-box; }
@@ -39,10 +39,12 @@
   <div class="chips" id="colorways"></div>
   <div class="chips" id="modes">
     <button data-mode="terrain" class="on">Gelände</button>
+    <button data-mode="towns">Städte</button>
     <button data-mode="grid">Katalog</button>
     <button data-mode="scene">Lager</button>
   </div>
 </div>
+<div class="chips" id="kits" style="position:fixed;left:12px;top:60px;display:none;flex-wrap:wrap;max-width:calc(100% - 24px)"></div>
 <div class="info" id="info"><b>Tippe ein Modell an</b><span>Ziehen zum Drehen, zwei Finger zum Zoomen.</span></div>
 
 <script type="module">
@@ -63,7 +65,7 @@ document.body.prepend(renderer.domElement);
 const scene = new THREE.Scene();
 scene.background = new THREE.Color('#dfe7f0');
 scene.fog = new THREE.Fog('#dfe7f0', 50, 110);
-const camera = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 0.1, 200);
+const camera = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 0.1, 300);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true; controls.maxPolarAngle = Math.PI * 0.48;
 
@@ -75,165 +77,243 @@ Object.assign(sun.shadow.camera, { left: -22, right: 22, top: 22, bottom: -22, f
 sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.02;
 scene.add(sun);
 
-const ground = new THREE.Mesh(new THREE.CircleGeometry(60, 48),
+const ground = new THREE.Mesh(new THREE.CircleGeometry(90, 48),
   new THREE.MeshStandardMaterial({ color: '#a9bf86', roughness: 1 }));
 ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
 
-// Optional bundle (models.json: id -> base64 GLB) for hosts that can't serve .glb
+// Optional bundle for hosts that can't serve .glb: models.json is either {id: base64 GLB} or
+// {gz: base64(gzip(all GLBs)), index: {id: [offset, length]}}.
 const bundle = await fetch('models.json').then(r => r.ok ? r.json() : null).catch(() => null);
-const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0)).buffer;
-const kit = await loadKit('./', bundle ? { fetchGlb: async e => b64(bundle[e.id]) } : {});
+const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+let fetchGlb = null;
+if (bundle && bundle.gz) {
+  const stream = new Blob([b64(bundle.gz)]).stream().pipeThrough(new DecompressionStream('gzip'));
+  const all = new Uint8Array(await new Response(stream).arrayBuffer());
+  fetchGlb = async e => { const [o, n] = bundle.index[e.id]; return all.slice(o, o + n).buffer; };
+} else if (bundle) {
+  fetchGlb = async e => b64(bundle[e.id]).buffer;
+}
+const kit = await loadKit('./', fetchGlb ? { fetchGlb } : {});
 const catalog = kit.catalog;
 document.getElementById('count').textContent = `${catalog.assets.length} Modelle · v${catalog.version}`;
-const groundTint = { summer: '#a9bf86', autumn: '#b9b07a', winter: '#e6ecef' };
-
-const models = await Promise.all(kit.ids().map(async id => {
-  const root = await kit.spawn(id);
-  root.userData.asset = root.userData.kit;
-  root.traverse(o => { if (o.isMesh) o.userData.asset = root.userData.kit; });
-  scene.add(root); return root;
-}));
-document.getElementById('loading').remove();
-
-async function setColorway(cw) {
-  await kit.setColorway(cw);
-  ground.material.color.set(groundTint[cw] || '#a9bf86');
-  document.querySelectorAll('#colorways button').forEach(b => b.classList.toggle('on', b.dataset.cw === cw));
-  requestRender();
-}
-const cwNames = { summer: 'Sommer', autumn: 'Herbst', winter: 'Winter' };
-for (const cw of Object.keys(catalog.palette.colorways)) {
-  const b = document.createElement('button'); b.textContent = cwNames[cw] || cw; b.dataset.cw = cw;
-  b.onclick = () => setColorway(cw); document.getElementById('colorways').append(b);
-}
-
-// layouts
-const byId = Object.fromEntries(models.map(m => [m.userData.asset.id, m]));
 const TS = catalog.terrain.conventions.tile_size, LH = catalog.terrain.conventions.level_height;
+const SH = catalog.building.conventions.storey_height;
+const byLetter = Object.fromEntries(Object.entries(catalog.biomes).map(([k, v]) => [v.letter, k]));
+const styleByLetter = Object.fromEntries(Object.entries(catalog.styles).map(([k, v]) => [v.letter, k]));
+const famStyle = {};
+for (const [k, v] of Object.entries(catalog.styles)) famStyle[v.family] ??= k;
+const assetById = Object.fromEntries(catalog.assets.map(a => [a.id, a]));
+// a sensible palette for showing an asset on its own
+function styleFor(a) {
+  if (a.landmark) return a.landmark.style;
+  const fam = (a.id.match(/^bld_([a-z]+)_/) || [])[1];
+  if (fam && famStyle[fam]) return famStyle[fam];
+  const prof = (a.id.match(/^roof_([a-z]+)_\d/) || [])[1];
+  if (prof) return Object.entries(catalog.styles).find(([, v]) => v.roof === prof)?.[0];
+  if (a.kit === 'building' || a.kit === 'village' || a.kit === 'debris') return 'timber';
+  return undefined;
+}
 
-// demo diorama: autotiled from demo_map.txt + decoration
-const mapText = await (await fetch(shot.get('map') || 'demo_map.txt')).text();
-const grid = parseTerrain(mapText);
-const terrain = await kit.buildTerrain(mapText);
+// ---------------------------------------------------------------- worlds
+async function buildWorld(mapUrl, decor, chimneys) {
+  const mapText = await (await fetch(mapUrl)).text();
+  const grid = parseTerrain(mapText);
+  const world = await kit.buildTerrain(mapText);
+  const bgrid = parseBuildings(mapText);
+  const builtAt = (i, j) => bgrid && bgrid[j] && bgrid[j][i];
+  await Promise.all(decor.filter(([, i, j]) => !builtAt(i, j)).map(async ([id, i, j, dx, dz, r, st]) => {
+    const a = assetById[id]; if (!a) return;
+    const o = await kit.spawn(id, { biome: st || (a.landmark ? a.landmark.style : byLetter[grid[j][i][2]]) });
+    o.position.set(i * TS + dx, grid[j][i][0] * LH, j * TS + dz);
+    o.rotation.y = a.landmark ? r * Math.PI / 2 : r * 0.9;
+    world.add(o);
+  }));
+  // building extras: lanterns beside doors, flower boxes under some windows, ivy, chimneys
+  const extras = [];
+  for (const o of world.children) {
+    const p = o.userData.piece; if (!p || !p.cell) continue;
+    const fam = catalog.styles[p.style]?.family;
+    const a = p.rot * Math.PI / 2, ax = Math.cos(a), az = -Math.sin(a);   // wall's local +X in world
+    const h = p.cell[0] * 3 + p.cell[1] * 5 + p.rot;
+    const classic = ['timber', 'masonry', 'log', 'plaster', 'brick', 'oriental', 'classical'].includes(fam);
+    if (/_wall_door_ground$/.test(p.id) && classic) extras.push(['wall_lantern', p.pos[0] + ax * 0.78, p.pos[1], p.pos[2] + az * 0.78, p.rot, p.style]);
+    if (/_wall_window_ground$/.test(p.id) && h % 2 === 0 && ['timber', 'masonry', 'log', 'plaster'].includes(fam)) extras.push(['flower_box', ...p.pos, p.rot, p.style]);
+    if (/_wall_plain_ground$/.test(p.id) && h % 3 === 0 && classic) extras.push([h % 2 ? 'ivy_a' : 'ivy_b', ...p.pos, p.rot, p.style]);
+  }
+  for (const [i, j] of chimneys) {
+    const b = builtAt(i, j); if (!b || b[0] !== 'b' || b[3].includes('x')) continue;
+    extras.push(['chimney', i * TS + 0.35, grid[j][i][0] * LH + b[1] * SH + 0.6, j * TS - 0.3, 0, styleByLetter[b[2]]]);
+  }
+  await Promise.all(extras.map(async ([id, x, y, z, r, style]) => {
+    const o = await kit.spawn(id, { biome: style });
+    o.position.set(x, y, z); o.rotation.y = r * Math.PI / 2;
+    world.add(o);
+  }));
+  const W = grid[0].length, H = grid.length;
+  world.position.sub(new THREE.Vector3((W - 1) * TS / 2, 0, (H - 1) * TS / 2));
+  world.userData.size = Math.max(W, H) * TS;
+  return world;
+}
+
 const DECOR = [ // [id, cell i, cell j, dx, dz, rotation] — props take the biome of their cell
-  // snow
   ['pine_snowy_tall', 0, 0, 0, 0, 0], ['pine_snowy_small', 1, 0, 0.3, 0.2, 1], ['pine_snowy_tall', 7, 1, 0, 0, 2],
   ['pine_snowy_tall', 0, 4, 0, 0, 1], ['pine_snowy_small', 7, 5, 0, 0, 0], ['pine_snowy_small', 4, 5, 0.3, 0, 2],
   ['ice_crystals', 5, 5, 0, 0, 0], ['ice_crystals', 0, 2, 0.2, 0, 1], ['rock_spire_snowy', 3, 2, 0, 0, 0],
-  ['rock_large', 6, 0, 0, 0, 1], ['pine_snowy_small', 2, 4, 0, 0, 1],
-  // mountain
+  ['rock_large', 6, 0, 0, 0, 1], ['pine_snowy_small', 2, 4, 0, 0, 1], ['igloo', 4, 0, 1, 0.6, 2],
   ['rock_spire_a', 8, 1, 0, 0, 0], ['scree', 11, 1, 0, 0, 0], ['scree', 11, 4, 0, 0, 1], ['scree', 7, 3, 0.2, 0, 2],
   ['rock_medium', 11, 2, 0, 0, 1], ['pine_medium', 8, 0, 0, 0, 0], ['rock_cluster_b', 10, 1, 0, 0, 0],
-  // volcanic
   ['basalt', 12, 1, 0, 0, 0], ['basalt', 18, 4, 0, 0, 2], ['lava_rock_a', 13, 4, 0, 0, 0], ['lava_rock_b', 17, 1, 0, 0, 1],
   ['lava_rock_a', 12, 5, 0, 0, 2], ['dead_tree_a', 18, 2, 0, 0, 0], ['dead_tree_b', 14, 6, 0, 0, 1], ['scree', 16, 0, 0, 0, 0],
   ['basalt', 17, 4, 0, 0, 1],
-  // forest
   ['oak_a', 0, 7, 0, 0, 0], ['oak_c', 5, 9, 0, 0, 1], ['pine_tall', 1, 10, 0, 0, 0], ['pine_tall', 6, 7, 0, 0, 2],
   ['pine_medium', 4, 10, 0, 0, 1], ['pine_medium', 0, 9, 0, 0, 0], ['fern_a', 2, 7, 0, 0, 0], ['fern_b', 5, 7, 0, 0, 1],
   ['fern_a', 1, 9, 0.3, 0, 2], ['fern_b', 4, 9, 0, 0, 0], ['stump', 2, 10, 0, 0, 0], ['log', 6, 10, -0.3, 0, 1],
   ['mushroom_group', 4, 7, 0, 0, 0], ['bush_b', 6, 9, 0, 0, 0], ['fern_a', 6, 11, 0, 0, 1],
-  // meadow
-  ['campfire_lit', 12, 11, 0, 0, 0], ['crate_small', 13, 11, 0.2, -0.3, 1], ['barrel_a', 11, 11, 0.3, 0, 0],
-  ['signpost_a', 11, 9, -0.4, -0.5, 0], ['flowers_mixed', 8, 10, 0, 0, 0], ['flowers_mixed', 13, 6, 0, 0, 1],
-  ['flowers_yellow', 9, 6, 0, 0, 0], ['oak_b', 8, 6, 0, 0, 0], ['bush_a', 12, 6, 0, 0, 0], ['fence_2m', 7, 11, 0, 0.5, 0],
-  ['fence_2m', 8, 11, 0, 0.5, 0], ['grass_a', 11, 11, 0, 0, 0], ['rock_small', 13, 11, 0, 0, 0], ['flowers_white', 14, 9, 0, 0, 0],
-  // village square: well, market, cart, lamp posts; a ruin with debris at the forest edge
   ['well', 9, 7, 0, 0, 0], ['market_stall_fruit', 11, 7, 0, 0.2, 0], ['market_stall_cloth', 13, 7, 0, 0.2, 0],
   ['lamp_post', 12, 7, 0, -0.85, 0], ['lamp_post', 9, 10, 0.85, 0, 0], ['cart_goods', 10, 11, 0, 0.3, 1],
   ['hay_bale', 14, 7, 0, 0, 0], ['hay_bale', 14, 8, 0.4, 0.5, 1], ['cart_hay', 7, 7, 0, 0, 2], ['bench', 7, 10, 0, 0, 1],
   ['woodpile', 4, 11, 0, 0, 0], ['broken_crate', 4, 6, 0.4, 0, 0], ['charred_beams', 2, 6, 0, 0.4, 1],
   ['rubble_small', 5, 6, 0.2, 0.6, 0], ['roof_shards', 2, 7, 0.3, 0, 2],
-  // savanna
+  ['campfire_lit', 12, 11, 0, 0, 0], ['crate_small', 13, 11, 0.2, -0.3, 1], ['barrel_a', 11, 11, 0.3, 0, 0],
+  ['signpost_a', 11, 9, -0.4, -0.5, 0], ['flowers_mixed', 8, 10, 0, 0, 0], ['flowers_mixed', 13, 6, 0, 0, 1],
+  ['flowers_yellow', 9, 6, 0, 0, 0], ['oak_b', 8, 6, 0, 0, 0], ['bush_a', 12, 6, 0, 0, 0], ['fence_2m', 7, 11, 0, 0.5, 0],
+  ['fence_2m', 8, 11, 0, 0.5, 0], ['grass_a', 11, 11, 0, 0, 0], ['rock_small', 13, 11, 0, 0, 0], ['flowers_white', 14, 9, 0, 0, 0],
   ['acacia_a', 16, 6, 0, 0, 0], ['acacia_b', 17, 10, 0, 0, 1], ['acacia_a', 14, 10, 0, 0, 2], ['grass_a', 16, 9, 0, 0, 0],
   ['grass_b', 15, 10, 0, 0, 0], ['grass_a', 17, 7, 0, 0, 1], ['rock_medium', 16, 11, 0, 0, 0], ['grass_b', 18, 9, 0, 0, 0],
-  // desert
   ['cactus_tall', 20, 2, 0, 0, 0], ['cactus_tall', 21, 9, 0, 0, 1], ['cactus_small', 19, 1, 0, 0, 0], ['cactus_small', 20, 10, 0, 0, 2],
   ['cactus_round', 21, 4, 0, 0, 0], ['cactus_round', 19, 11, 0, 0, 1], ['dune_a', 20, 0, 0, 0, 0], ['dune_b', 20, 8, 0.3, 0, 1],
   ['palm_a', 21, 6, 0, 0, 2], ['palm_b', 21, 5, 0.2, -0.4, 0], ['rock_large', 21, 0, 0, 0, 0], ['dune_a', 21, 11, 0, 0, 2],
-  // swamp
   ['dead_tree_a', 0, 12, 0, 0, 0], ['dead_tree_b', 5, 13, 0, 0, 1], ['reeds_a', 1, 12, -0.5, -0.4, 0], ['reeds_b', 4, 14, 0, 0, 1],
   ['reeds_a', 2, 14, 0.4, 0.3, 2], ['lilypads_flower', 2, 13, 0, 0, 0], ['lilypads_plain', 1, 13, 0, 0, 1], ['log', 6, 14, -0.5, 0, 0],
   ['mushroom_group', 6, 12, 0, 0, 0], ['fern_b', 3, 15, 0, 0, 0], ['dead_tree_a', 6, 15, 0, 0, 2],
-  // ocean
   ['palm_a', 9, 13, 0, 0, 0], ['palm_b', 15, 13, 0, 0, 1], ['palm_a', 11, 12, 0.3, 0, 2], ['coral_branch', 10, 14, 0, 0, 0],
   ['coral_brain', 16, 15, 0, 0, 0], ['kelp', 12, 15, 0, 0, 0], ['kelp', 8, 15, 0, 0, 1], ['rock_cluster_a', 20, 13, 0, 0, 0],
   ['coral_branch', 19, 15, 0, 0, 1], ['coral_brain', 13, 14, 0, 0, 0],
 ];
-const byLetter = Object.fromEntries(Object.entries(catalog.biomes).map(([k, v]) => [v.letter, k]));
-const bgrid = parseBuildings(mapText);
-const builtAt = (i, j) => bgrid && bgrid[j] && bgrid[j][i];
-await Promise.all((shot.has('map') ? [] : DECOR).filter(([, i, j]) => !builtAt(i, j)).map(async ([id, i, j, dx, dz, r]) => {
-  const o = await kit.spawn(id, { biome: byLetter[grid[j][i][2]] });
-  o.position.set(i * TS + dx, grid[j][i][0] * LH, j * TS + dz);
-  o.rotation.y = r * 0.9;
-  terrain.add(o);
-}));
-// building extras: lanterns beside doors, flower boxes under some ground-floor windows, chimneys
-const pieces = terrain.children.filter(o => o.userData.piece).map(o => o.userData.piece);
-const extras = [];
-for (const p of pieces) {
-  const a = p.rot * Math.PI / 2, ax = Math.cos(a), az = -Math.sin(a);   // wall's local +X in world
-  if (!p.cell) continue;
-  const h = p.cell[0] * 3 + p.cell[1] * 5 + p.rot;
-  if (/_wall_door_ground$/.test(p.id)) extras.push(['wall_lantern', p.pos[0] + ax * 0.78, p.pos[1], p.pos[2] + az * 0.78, p.rot, p.style]);
-  if (/_wall_window_ground$/.test(p.id) && h % 2 === 0) extras.push(['flower_box', ...p.pos, p.rot, p.style]);
-  if (/_wall_plain_ground$/.test(p.id) && h % 3 === 0) extras.push([h % 2 ? 'ivy_a' : 'ivy_b', ...p.pos, p.rot, p.style]);
-}
-const chimneys = shot.has('map') ? [] : [[8, 9], [12, 9], [13, 6], [11, 3], [7, 5], [16, 12], [21, 11], [5, 10]];
-for (const [i, j] of chimneys) {
-  const b = builtAt(i, j); if (!b || b[0] !== 'b' || b[3].includes('x')) continue;
-  extras.push(['chimney', i * TS + 0.35, grid[j][i][0] * LH + b[1] * catalog.building.conventions.storey_height + 0.6, j * TS - 0.3, 0, Object.entries(catalog.styles).find(([, v]) => v.letter === b[2])[0]]);
-}
-await Promise.all(extras.map(async ([id, x, y, z, r, style]) => {
-  const o = await kit.spawn(id, { biome: style });
-  o.position.set(x, y, z); o.rotation.y = r * Math.PI / 2;
-  terrain.add(o);
-}));
-const W = grid[0].length, H = grid.length, center = new THREE.Vector3((W - 1) * TS / 2, 0, (H - 1) * TS / 2);
-terrain.position.sub(center);
-scene.add(terrain);
+const CHIMNEYS = [[8, 9], [12, 9], [13, 6], [11, 3], [7, 5], [16, 12], [21, 11], [5, 10]];
 
-function layoutGrid() {
-  const cols = 16, cell = 3.6, rows = Math.ceil(models.length / cols);
-  models.forEach((m, i) => {
+const TOWN_DECOR = [ // landmarks: footprint centre = cell + (dx, dz); rotation r * 90deg (entrance +Z)
+  // Orient
+  ['domed_hall', 4, 2, 1, 1, 0], ['minaret', 6, 2, 0, 0, 0], ['bedouin_tent', 3, 7, 1, 1, 1], ['obelisk', 0, 5, 0, 0, 0],
+  ['palm_a', 0, 6, 0, 0, 0], ['palm_b', 3, 6, -0.4, -0.3, 1], ['palm_a', 0, 8, 0.2, 0, 2], ['palm_b', 1, 5, 0, 0, 0],
+  ['palm_a', 2, 8, 0, 0.2, 1], ['market_stall_cloth', 3, 3, 0, 0.3, 0], ['cactus_round', 8, 0, 0, 0, 0], ['cactus_small', 3, 0, 0, 0, 1],
+  ['barrel_a', 7, 5, 0.3, 0.3, 0], ['crate_small', 8, 5, -0.2, 0.2, 1],
+  // Antike
+  ['greek_temple', 12, 1, 0, 1, 0], ['colonnade_ruin', 12, 6, 0, 1, 0], ['pine_medium', 10, 1, 0, 0, 0], ['pine_tall', 14, 0, 0.2, 0, 1],
+  ['pine_medium', 14, 3, 0.3, 0, 2], ['pine_tall', 10, 7, 0, 0, 0], ['bush_a', 14, 7, 0, 0, 0], ['rock_medium', 13, 8, 0, 0, 1],
+  ['flowers_white', 18, 7, 0, 0, 0],
+  // Asien
+  ['pagoda', 22, 2, 0, 0, 0], ['torii', 22, 4, 0, 0, 0], ['pavilion', 25, 6, 1, 1, 0], ['stone_lantern', 20, 3, 0, 0.4, 0],
+  ['stone_lantern', 24, 3, 0, 0.4, 0], ['stone_lantern', 26, 8, 0.6, 0, 0], ['oak_b', 20, 0, 0, 0, 0], ['oak_a', 24, 0, 0, 0, 1],
+  ['oak_c', 29, 3, 0, 0, 0], ['bush_b', 29, 8, 0, 0, 0], ['lilypads_flower', 28, 7, 0, 0, 0], ['reeds_a', 29, 6, -0.5, 0, 0],
+  ['flowers_mixed', 23, 7, 0, 0, 0], ['flowers_purple', 21, 8, 0, 0, 0],
+  // Gründerzeit, Europa
+  ['factory_chimney', 7, 12, 0, 0, 0], ['chapel', 0, 16, 1, 0, 0], ['windmill', 6, 17, 1, 1, 0], ['lamp_post', 2, 14, 0, -0.85, 0],
+  ['lamp_post', 6, 14, 0, -0.85, 0], ['cart_goods', 8, 13, 0, 0, 1], ['crate_large', 6, 12, 0, 0, 0], ['barrel_a', 6, 13, 0.3, 0, 0],
+  ['bench', 4, 17, 0, 0, 0], ['oak_a', 8, 15, 0, 0, 0], ['hay_bale', 8, 18, 0, 0, 1], ['well', 2, 18, 0, 0, 0],
+  ['flowers_yellow', 5, 18, 0, 0, 0],
+  // Moderne
+  ['lamp_post', 12, 14, 0, -0.85, 0], ['lamp_post', 16, 14, 0, -0.85, 0], ['bench', 17, 13, 0, 0, 0], ['bush_a', 14, 10, 0, 0, 0],
+  ['bush_c', 18, 11, 0, 0, 1], ['oak_b', 18, 18, 0, 0, 0], ['bush_b', 12, 17, 0, 0, 0], ['rubble_small', 14, 12, 0.3, 0, 0],
+  ['oak_c', 15, 18, 0, 0, 2], ['flowers_mixed', 16, 16, 0, 0, 0],
+  // Tropen, Steppe
+  ['round_hut', 20, 10, 1, 1, 0], ['round_hut', 23, 10, 1, 1, 1], ['yurt', 26, 10, 1, 1, 0], ['tipi', 28, 11, 1, 1, 0],
+  ['stilt_hut', 23, 17, 1, 1, 0], ['lighthouse', 28, 14, 1, 1, 0], ['palm_a', 20, 15, 0, 0, 0], ['palm_b', 24, 15, 0, 0, 1],
+  ['palm_a', 27, 15, 0, 0, 2], ['acacia_a', 29, 10, 0, 0, 0], ['acacia_b', 22, 12, 0, 0, 1], ['grass_a', 25, 12, 0, 0, 0],
+  ['coral_branch', 21, 18, 0, 0, 0], ['coral_brain', 27, 18, 0, 0, 1], ['kelp', 25, 19, 0, 0, 0], ['rock_cluster_a', 29, 17, 0, 0, 0],
+];
+const TOWN_CHIMNEYS = [[0, 12], [2, 12], [4, 12], [15, 1], [3, 15], [6, 15]];
+
+const worlds = {};
+async function getWorld(name) {
+  if (!worlds[name]) {
+    worlds[name] = name === 'towns' ? await buildWorld('towns_map.txt', TOWN_DECOR, TOWN_CHIMNEYS)
+      : await buildWorld(shot.get('map') || 'demo_map.txt', shot.has('map') ? [] : DECOR, shot.has('map') ? [] : CHIMNEYS);
+    scene.add(worlds[name]);
+  }
+  return worlds[name];
+}
+
+// --------------------------------------------------------------- catalog
+const GROUPS = [
+  ['Natur', a => ['nature', 'biome'].includes(a.kit)], ['Gelände', a => a.kit === 'terrain'],
+  ['Wände', a => /^bld_/.test(a.id)], ['Dächer', a => /^(roof|dormer)/.test(a.id)],
+  ['Mauern', a => a.kit === 'fort'], ['Wahrzeichen', a => a.kit === 'landmark'],
+  ['Dorf', a => ['village', 'camp', 'debris'].includes(a.kit) || (a.kit === 'building' && !/^(bld_|roof|dormer)/.test(a.id))],
+];
+const shown = new THREE.Group(); scene.add(shown);
+const spawned = new Map();
+async function show(ids) {
+  const objs = await Promise.all(ids.map(async id => {
+    if (!spawned.has(id)) {
+      const o = await kit.spawn(id, { biome: styleFor(assetById[id]) });
+      o.traverse(c => { c.userData.root = o; });
+      spawned.set(id, o);
+    }
+    return spawned.get(id);
+  }));
+  shown.clear(); objs.forEach(o => { o.scale.setScalar(1); o.rotation.set(0, 0, 0); shown.add(o); });
+  return objs;
+}
+let group = shot.get('kit') ? Number(shot.get('kit')) : 0;
+const kitBar = document.getElementById('kits');
+GROUPS.forEach(([name], k) => {
+  const b = document.createElement('button'); b.textContent = name; b.dataset.k = k;
+  b.onclick = () => { group = k; setMode('grid'); }; kitBar.append(b);
+});
+async function layoutGrid() {
+  const list = catalog.assets.filter(GROUPS[group][1]);
+  const objs = await show(list.map(a => a.id));
+  const size = a => Math.max(a.bounds.max[0] - a.bounds.min[0], a.bounds.max[2] - a.bounds.min[2]);
+  const cell = Math.max(3.4, Math.min(16, Math.max(...list.map(size)) + 1.2));
+  const cols = Math.max(3, Math.ceil(Math.sqrt(list.length * 1.6))), rows = Math.ceil(list.length / cols);
+  objs.forEach((m, i) => {
     const c = i % cols, r = Math.floor(i / cols);
-    m.position.set((c - (cols - 1) / 2) * cell, 0, (r - (rows - 1) / 2) * cell); m.rotation.set(0, -0.35, 0); m.visible = true;
+    m.position.set((c - (cols - 1) / 2) * cell, 0, (r - (rows - 1) / 2) * cell); m.rotation.set(0, -0.35, 0);
   });
-  camera.position.set(0, 44, 52); controls.target.set(0, 0.5, 2);
+  const span = Math.max(cols, rows) * cell;
+  camera.position.set(0, span * 0.62, span * 0.75); controls.target.set(0, 0.5, span * 0.03);
+  kitBar.querySelectorAll('button').forEach(b => b.classList.toggle('on', Number(b.dataset.k) === group));
+  return span;
 }
-function layoutScene() {
-  models.forEach(m => m.visible = false);
-  const put = (id, x, z, ry = 0, s = 1) => { const m = byId[id]; if (!m) return;
-    m.visible = true; m.position.set(x, 0, z); m.rotation.set(0, ry, 0); m.scale.setScalar(s); };
-  put('campfire_lit', 0, 0);
-  put('crate_large', 2.2, -1.2, 0.4); put('crate_small', 2.9, -0.2, 1.1); put('barrel_a', 3.4, -2.6);
-  put('signpost_a', -2.6, 2.2, 0.6);
-  put('fence_2m', -1.2, -4.2, 0); put('fence_1m', 0.4, -4.35, -0.15);
-  put('pine_tall', -5, -4, 0); put('pine_medium', -3.4, -6, 1); put('pine_small', -6.3, -1.5, 2);
-  put('oak_c', 5.5, -5, 0); put('oak_a', 8, -2, 1);
-  put('rock_large', -5.5, 3.5, 0.5); put('rock_cluster_a', 4.3, 3.6, 0); put('rock_medium', 1.4, 4.4, 2);
-  put('bush_a', -3.6, -1.2); put('bush_b', 4.8, -1.7, 1); put('bush_c', -1.3, 4.6, 2);
-  put('mushroom_group', -4.2, 1.2); put('grass_a', 1.2, 1.8); put('grass_b', -1.6, -1.9, 1);
-  put('flowers_mixed', -2.2, -2.6); put('flowers_yellow', 2.4, 2.8, 1);
+async function layoutScene() {
+  const L = [['campfire_lit', 0, 0], ['crate_large', 2.2, -1.2, 0.4], ['crate_small', 2.9, -0.2, 1.1], ['barrel_a', 3.4, -2.6],
+    ['signpost_a', -2.6, 2.2, 0.6], ['fence_2m', -1.2, -4.2, 0], ['fence_1m', 0.4, -4.35, -0.15],
+    ['pine_tall', -5, -4, 0], ['pine_medium', -3.4, -6, 1], ['pine_small', -6.3, -1.5, 2], ['oak_c', 5.5, -5, 0], ['oak_a', 8, -2, 1],
+    ['rock_large', -5.5, 3.5, 0.5], ['rock_cluster_a', 4.3, 3.6, 0], ['rock_medium', 1.4, 4.4, 2],
+    ['bush_a', -3.6, -1.2], ['bush_b', 4.8, -1.7, 1], ['bush_c', -1.3, 4.6, 2], ['mushroom_group', -4.2, 1.2],
+    ['grass_a', 1.2, 1.8], ['grass_b', -1.6, -1.9, 1], ['flowers_mixed', -2.2, -2.6], ['flowers_yellow', 2.4, 2.8, 1]];
+  const objs = await show(L.map(x => x[0]));
+  objs.forEach((m, k) => { const [, x, z, r = 0] = L[k]; m.position.set(x, 0, z); m.rotation.set(0, r, 0); });
   camera.position.set(9, 7, 11); controls.target.set(0, 0.8, 0);
+  return 16;
 }
-function layoutTerrain() {
-  models.forEach(m => m.visible = false);
-  camera.position.set(20, 30, 40); controls.target.set(0, 0, 1);
-}
-models.forEach(m => m.traverse(o => { o.userData.root = m; }));
-function setMode(mode) {
-  models.forEach(m => m.scale.setScalar(1));
-  terrain.visible = mode === 'terrain'; ground.visible = mode !== 'terrain';
-  mode === 'scene' ? layoutScene() : mode === 'grid' ? layoutGrid() : layoutTerrain();
-  const big = mode !== 'scene';
-  Object.assign(sun.shadow.camera, big ? { left: -34, right: 34, top: 34, bottom: -34, far: 110 } : { left: -14, right: 14, top: 14, bottom: -14, far: 60 });
-  sun.position.set(big ? 26 : 12, big ? 40 : 20, big ? 16 : 9); sun.shadow.camera.updateProjectionMatrix();
+
+let mode = 'terrain';
+async function setMode(m) {
+  mode = m;
+  document.querySelectorAll('#modes button').forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
+  kitBar.style.display = mode === 'grid' ? 'flex' : 'none';
+  let span;
+  for (const w of Object.values(worlds)) w.visible = false;
+  shown.visible = false;
+  if (mode === 'terrain' || mode === 'towns') {
+    const w = await getWorld(mode);
+    if (mode !== m) return;
+    w.visible = true; span = w.userData.size;
+    camera.position.set(span * 0.45, span * 0.68, span * 0.9); controls.target.set(0, 0, span * 0.02);
+  } else {
+    span = mode === 'scene' ? await layoutScene() : await layoutGrid();
+    if (mode !== m) return;
+    shown.visible = true;
+  }
+  ground.visible = mode !== 'terrain' && mode !== 'towns';
+  const half = Math.max(14, span * 0.75);
+  Object.assign(sun.shadow.camera, { left: -half, right: half, top: half, bottom: -half, far: half * 4 });
+  sun.position.set(half * 0.75, half * 1.2, half * 0.5); sun.shadow.camera.updateProjectionMatrix();
   const k = Math.max(1, Math.sqrt(1.6 / camera.aspect));
   camera.position.sub(controls.target).multiplyScalar(k).add(controls.target);
-  scene.fog.near = (big ? 70 : 30) * k; scene.fog.far = (big ? 140 : 70) * k;
-  document.querySelectorAll('#modes button').forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
+  scene.fog.near = span * 1.6 * k; scene.fog.far = span * 3.4 * k;
   controls.update(); requestRender();
 }
 document.querySelectorAll('#modes button').forEach(b => b.onclick = () => setMode(b.dataset.mode));
@@ -245,14 +325,17 @@ renderer.domElement.addEventListener('pointerup', e => {
   if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 6) return;
   ptr.set(e.clientX / innerWidth * 2 - 1, -e.clientY / innerHeight * 2 + 1);
   ray.setFromCamera(ptr, camera);
-  const hit = ray.intersectObjects([...models.filter(m => m.visible), terrain].filter(o => o.visible), true)[0];
+  const targets = [shown, ...Object.values(worlds)].filter(o => o.visible);
+  const hit = ray.intersectObjects(targets, true)[0];
   if (!hit) return;
   let o = hit.object; while (o && !o.userData.kit) o = o.parent;
   if (!o) return;
-  const a = o.userData.kit, bname = o.userData.biome ? ` · ${catalog.biomes[o.userData.biome].name}` : '';
+  const a = o.userData.kit;
+  const pal = o.userData.biome ? (catalog.biomes[o.userData.biome] || catalog.styles[o.userData.biome]) : null;
+  const extra = pal ? ` · ${pal.name}${pal.epoch ? ' (' + pal.region + ', ' + pal.epoch + ')' : ''}` : '';
   const sz = a.bounds.max.map((v, i) => (v - a.bounds.min[i]).toFixed(1)).join(' × ');
   document.getElementById('info').innerHTML =
-    `<b>${a.name}</b><span>${a.triangles} Dreiecke · ${sz} m${bname}</span><br><code>${a.file}</code>`;
+    `<b>${a.name}</b><span>${a.triangles} Dreiecke · ${sz} m${extra}</span><br><code>${a.file}</code>`;
 });
 
 let pending = false;
@@ -264,8 +347,21 @@ addEventListener('resize', () => {
   renderer.setSize(innerWidth, innerHeight); requestRender();
 });
 
+async function setColorway(cw) {
+  await kit.setColorway(cw);
+  ground.material.color.set({ summer: '#a9bf86', autumn: '#b9b07a', winter: '#e6ecef' }[cw] || '#a9bf86');
+  document.querySelectorAll('#colorways button').forEach(b => b.classList.toggle('on', b.dataset.cw === cw));
+  requestRender();
+}
+const cwNames = { summer: 'Sommer', autumn: 'Herbst', winter: 'Winter' };
+for (const cw of Object.keys(catalog.palette.colorways)) {
+  const b = document.createElement('button'); b.textContent = cwNames[cw] || cw; b.dataset.cw = cw;
+  b.onclick = () => setColorway(cw); document.getElementById('colorways').append(b);
+}
+
+await setMode(shot.get('mode') || 'terrain');
 await setColorway(shot.get('cw') || 'summer');
-setMode(shot.get('mode') || 'terrain');
+document.getElementById('loading').remove();
 if (shot.has('cam')) { const c = shot.get('cam').split(',').map(Number); camera.position.set(c[0], c[1], c[2]); controls.target.set(c[3] || 0, c[4] || 0, c[5] || 0); }
 if (shot.has('shot')) { controls.enableDamping = false; controls.update(); renderer.render(scene, camera); window.__ready = true; }
 </script>

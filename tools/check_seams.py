@@ -4,6 +4,7 @@ steps, no T-junction gaps). Exit 1 on any mismatch.
 
 python tools/check_seams.py [dist] [maps]
 """
+import re
 import json
 import pathlib
 import random
@@ -157,6 +158,8 @@ def check_roofs(rng, W=9, H=7):
     global roof field (hips, valleys, miters included)."""
     flat = [[(0, ".", "m")] * W for _ in range(H)]
     btext = random_buildings(rng, flat)
+    hip = "".join(v["letter"] for v in catalog["styles"].values() if v.get("roof", "hip") == "hip")
+    btext = re.sub(r"(\d)([a-z])", lambda m: m.group(1) + (m.group(2) if m.group(2) in hip else "t"), btext)
     bgrid = parse_buildings("x\n---\n" + btext)
     if not bgrid:
         return [], 0

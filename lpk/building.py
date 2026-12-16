@@ -243,9 +243,29 @@ def chebyshev_to_footprint(mask8, x, z):
     return best
 
 
-def roof_tile(mask8):
+# Roof profiles: height above the eaves line as a function of the field d (metres from the
+# outside, capped at CAP_D) plus an optional corner flare (East Asian upturned corners).
+PROFILES = {
+    "hip": {"h": lambda d: SLOPE * d, "thick": THICK, "lip": 0.04, "back": 0.15, "ridge_r": 0.07, "flare": 0.0},
+    "curved": {"h": lambda d: 0.45 * d + (0.2055 * d * d if d >= 0 else 2.5 * d * d), "thick": 0.12, "lip": 0.055,
+               "back": 0.12, "ridge_r": 0.1, "flare": 3.0},
+    "thatch": {"h": lambda d: 1.15 * d, "thick": 0.3, "lip": 0.1, "back": 0.26, "ridge_r": 0.13, "flare": 0.0},
+}
+
+
+def roof_tile(mask8, profile="hip"):
+    PR = PROFILES[profile]
     d, ext_orth, ext_diag = roof_field(mask8)
     region = roof_region(mask8)
+    orth_planes = [side_plane(s_) for s_ in ext_orth]
+
+    def H(x, z):
+        h = PR["h"](d(x, z))
+        if PR["flare"] and len(orth_planes) >= 2:
+            p2 = sorted(f(x, z) for f in orth_planes)[1]
+            if p2 < 0:
+                h += PR["flare"] * p2 * p2
+        return h
     # crease and shingle-row lines: where planes meet, and where height hits a row line
     planes = {s for s in ext_orth} | {s for pair in ext_diag for s in pair}
     lines = []
@@ -309,18 +329,19 @@ def roof_tile(mask8):
     ring = _order_ring(region, ring_pts)
 
     def height(x, z):
-        return SLOPE * d(x, z)
+        return H(x, z)
 
     def color(x, z):
-        h = SLOPE * d(x, z)
-        if h >= SLOPE * CAP_D - 1e-6:
+        dd = d(x, z)
+        if dd >= CAP_D - 1e-6:
             return C.ROOF_DARK
-        return C.ROOF if int(math.floor(h / ROW)) % 2 == 0 else C.ROOF_DARK
+        return C.ROOF if int(math.floor(dd * SLOPE / ROW)) % 2 == 0 else C.ROOF_DARK
 
     top, ring_y = surface(fixed, height, color, np.random.default_rng(0), ring=ring, jitter=0.0,
                           spacing=99.0, pinned=lambda x, z: True)
     # underside (soffit)
-    under = Mesh(top.v - (0, THICK, 0), top.f[:, ::-1], np.full(len(top.f), C.TRIM_DARK))
+    THK = PR["thick"]
+    under = Mesh(top.v - (0, THK, 0), top.f[:, ::-1], np.full(len(top.f), C.TRIM_DARK if profile != "thatch" else C.ROOF_DARK))
     # fascia along the eaves (outer limit of the overhang only)
     V, F, Cc = [], [], []
     n = len(ring_y)
@@ -330,7 +351,7 @@ def roof_tile(mask8):
         if abs(chebyshev_to_footprint(mask8, mx, mz) - OVER) > 1e-6:
             continue
         k = len(V)
-        V += [tuple(a), tuple(b), tuple(b - (0, THICK, 0)), tuple(a - (0, THICK, 0))]
+        V += [tuple(a), tuple(b), tuple(b - (0, THK, 0)), tuple(a - (0, THK, 0))]
         tri1, tri2 = (k, k + 2, k + 1), (k, k + 3, k + 2)
         out_x, out_z = mx - np.clip(mx, -1, 1), mz - np.clip(mz, -1, 1)
         for t in (tri1, tri2):
@@ -338,9 +359,9 @@ def roof_tile(mask8):
             nrm = np.cross(P[1] - P[0], P[2] - P[0])
             if nrm[0] * out_x + nrm[2] * out_z < 0:
                 t = (t[0], t[2], t[1])
-            F.append(t); Cc.append(C.TRIM)
+            F.append(t); Cc.append(C.TRIM if profile == "hip" else C.ROOF_DARK)
     fascia = Mesh(V, F, Cc)
-    detail = _shingles(rows, d) + _ridge_beams(ridges, d)
+    detail = _shingles(rows, H, PR["lip"], PR["back"]) + _ridge_beams(ridges, H, PR["ridge_r"])
     return {"top": top, "rest": under + fascia, "detail": detail}
 
 
@@ -370,19 +391,18 @@ def _lines(geom):
     return out
 
 
-def _shingles(rows, d):
+def _shingles(rows, H, lip=0.04, back=0.15):
     """Small wedge along every tile row: vertical lip facing downhill + slope back to the roof."""
     V, F, Cc = [], [], []
-    lip, back = 0.04, 0.15
     for a, geom in rows:
         nx, nz = SIDE_VEC[a]
         for ln in _lines(geom):
             pts = densify(list(ln.coords), 0.5)
             base = len(V)
             for x, z in pts:
-                h = SLOPE * d(x, z)
+                h = H(x, z)
                 ux, uz = x - nx * back, z - nz * back           # uphill point
-                V += [(x, h, z), (x, h + lip, z), (ux, h + SLOPE * back + 0.002, uz)]
+                V += [(x, h, z), (x, h + lip, z), (ux, H(ux, uz) + 0.002, uz)]
             for k in range(len(pts) - 1):
                 A0, B0, C0 = base + 3 * k, base + 3 * k + 1, base + 3 * k + 2
                 A1, B1, C1 = A0 + 3, B0 + 3, C0 + 3
@@ -401,15 +421,15 @@ def _shingles(rows, d):
     return Mesh(V, F, Cc)
 
 
-def _ridge_beams(ridges, d):
+def _ridge_beams(ridges, H, r=0.07):
     """Square ridge/hip caps along convex roof creases."""
     parts = []
     for geom in ridges:
         for ln in _lines(geom):
             pts = densify(list(ln.coords), 0.6)
             for (x0, z0), (x1, z1) in zip(pts[:-1], pts[1:]):
-                p0 = np.array([x0, SLOPE * d(x0, z0) + 0.025, z0]); p1 = np.array([x1, SLOPE * d(x1, z1) + 0.025, z1])
-                parts.append(_rod(p0, p1, 0.07, C.ROOF_DARK))
+                p0 = np.array([x0, H(x0, z0) + r * 0.35, z0]); p1 = np.array([x1, H(x1, z1) + r * 0.35, z1])
+                parts.append(_rod(p0, p1, r, C.ROOF_DARK))
     return merge(*parts) if parts else Mesh()
 
 
@@ -577,3 +597,73 @@ def floor_ruin(seed=0):
         st = icosphere(r, 0, [C.STONE, C.PLINTH, C.WALL, C.STONE_DARK, C.WALL_DARK][int(rng.integers(5))]).jitter(rng, r * 0.25)
         parts.append(st.scale(1, 0.7, 1).move(rng.uniform(-0.8, 0.8), 0.08 + r * 0.3, rng.uniform(-0.8, 0.8)))
     return merge(*parts)
+
+
+# ---------------------------------------------------------------- flat roofs
+FLAT_PARAPET = 0.15        # half thickness of the parapet (centred on the cell edge)
+
+
+def flat_roof_tile(mask8, crenel=False):
+    """Flat roof with a parapet on every outside edge. crenel: stepped merlons, water spouts
+    (Orient); otherwise a low attic with metal coping (modern). Parapets of neighbouring
+    cells meet exactly on the cell edges; inner corners get a post so the ring is closed."""
+    inside = lambda b: bool(mask8 & (1 << b))
+    side_bit = {"N": 0, "E": 2, "S": 4, "W": 6}
+    diag = {("N", "E"): 1, ("E", "S"): 3, ("S", "W"): 5, ("W", "N"): 7}
+    T, y0 = FLAT_PARAPET, -ROOF_Y - 0.02
+    hp = 0.62 if crenel else 0.42                    # parapet top above the roof line
+    top = [slab(-1, 1, y0, 0.0, -1, 1, C.ROOF)]
+    rest = []
+    for s_ in SIDES:
+        if inside(side_bit[s_]):
+            continue
+        nx, nz = SIDE_VEC[s_]
+        # run along the edge; extend past convex corners
+        tx, tz = -nz, nx
+        lo, hi = -1.0, 1.0
+        for sign in (-1, 1):
+            a = [k for k in SIDES if SIDE_VEC[k] == (tx * sign, tz * sign)][0]
+            if not inside(side_bit[a]):
+                if sign < 0:
+                    lo = -1 - T
+                else:
+                    hi = 1 + T
+        def seg(u0, u1, ya, yb, inner=T, outer=T, color=C.WALL):
+            if nx:   # E/W edge: runs along z
+                return slab(nx - inner if nx > 0 else nx - outer, nx + outer if nx > 0 else nx + inner, ya, yb,
+                            min(u0 * tx + 0, u1 * tx) if False else min(tz * u0, tz * u1), max(tz * u0, tz * u1), color)
+            return slab(min(tx * u0, tx * u1), max(tx * u0, tx * u1), ya, yb,
+                        nz - inner if nz > 0 else nz - outer, nz + outer if nz > 0 else nz + inner, color)
+        if crenel:
+            rest.append(seg(lo, hi, y0, hp - 0.22))
+            rest.append(seg(lo, hi, hp - 0.26, hp - 0.22, T + 0.02, T + 0.03, C.WALL_DARK))
+            n = 5
+            for k in range(n):                                   # stepped merlons
+                c = lo + (hi - lo) * (k + 0.5) / n
+                rest.append(seg(c - 0.13, c + 0.13, hp - 0.22, hp - 0.08))
+                rest.append(seg(c - 0.07, c + 0.07, hp - 0.08, hp))
+            # tiled band on the outside and a wooden water spout
+            rest.append(seg(lo, hi, hp - 0.4, hp - 0.32, -T, T + 0.012, C.ACCENT))
+            mid = 0.0
+            sp = slab(-0.05, 0.05, 0.02, 0.12, 0.0, 0.5, C.TRIM)
+            ang = {"N": 180, "S": 0, "E": 90, "W": -90}[s_]
+            rest.append(sp.rot("y", ang).move(nx * (1 + T - 0.05), 0, nz * (1 + T - 0.05)))
+        else:
+            rest.append(seg(lo, hi, y0, hp - 0.05))
+            rest.append(seg(lo, hi, hp - 0.05, hp, T + 0.02, T + 0.03, C.TRIM_DARK))
+    # posts at inner corners (both sides inside, diagonal outside)
+    for (a, b), bit in diag.items():
+        if inside(side_bit[a]) and inside(side_bit[b]) and not inside(bit):
+            cx = SIDE_VEC[a][0] + SIDE_VEC[b][0]; cz = SIDE_VEC[a][1] + SIDE_VEC[b][1]
+            rest.append(slab(cx - T, cx + T, y0, hp - (0.22 if crenel else 0.05), cz - T, cz + T, C.WALL))
+            rest.append(slab(cx - T - (0.02 if crenel else 0.03), cx + T + (0.02 if crenel else 0.03),
+                             hp - (0.26 if crenel else 0.05), hp - (0.22 if crenel else 0.0),
+                             cz - T - (0.02 if crenel else 0.03), cz + T + (0.02 if crenel else 0.03),
+                             C.WALL_DARK if crenel else C.TRIM_DARK))
+    # roof clutter: a few slabs of gravel or rugs, depends only on the mask (deterministic)
+    rng = np.random.default_rng(mask8 + (500 if crenel else 0))
+    for _ in range(3):
+        x, z = rng.uniform(-0.6, 0.6, 2)
+        w = rng.uniform(0.15, 0.35)
+        top.append(slab(x - w, x + w, 0.0, 0.004, z - w * 0.7, z + w * 0.7, C.ROOF_DARK))
+    return {"top": merge(*top), "rest": merge(*rest), "detail": Mesh()}

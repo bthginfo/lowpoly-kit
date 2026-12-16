@@ -18,7 +18,9 @@ Abhängigkeiten: Python 3 mit numpy, Pillow, shapely, triangle, contourpy (`pip 
 | `lpk/palette.py` | 16-Farben-Palette (4×4) + Colorways (summer, autumn, winter) |
 | `lpk/gltf.py` | GLB-Writer: flat shading, Palette-Textur, Emissive-Maske, `extras` |
 | `recipes/*.py` | Rezepte, je ein `@asset(...)` mit Varianten (Seed + Parameter) |
-| `viewer/index.html` | three.js-Vorschau mit Katalog, Szene und Colorway-Umschalter |
+| `lpk/walls.py`, `lpk/walls_world.py` | Wandteile aller Bauweisen |
+| `lpk/building.py` | Dächer (Profile, Flachdächer), Böden, Gauben |
+| `viewer/index.html` | three.js-Vorschau: Gelände, Städte, Katalog nach Gruppen, Colorways |
 
 ## Gelände-Kit (Kacheln)
 
@@ -119,6 +121,12 @@ eigener Farbe):
 | `masonry` Stein | `s` | Quaderverband mit Farbstreuung, Rundbögen mit Keilsteinen, Gesimse, Eckquader |
 | `log` Blockhaus | `l` | gestapelte Rundhölzer mit Überständen, Fensterrahmen aus Brettern, Steinsockel |
 | `plaster` Putzbau | `a`, `w` | Putz mit Fleckenwaschung, Laibungen, Rundbogenfenster, Konsolen unter der Traufe |
+| `oriental` Orient | `o`, `k` | dicker Putz, Spitzbögen mit Fliesenrahmen (Alfiz), Fliesenfries, Maschrabiyya-Erker, Gewürzläden |
+| `asian` Ostasien | `j`, `c` | Holzrahmen auf Steinsockel, Shoji-Gitter, Pultdächer zwischen den Geschossen, Noren, Papierlaternen |
+| `classical` Antike | `r`, `g` | Marmorquader, Gebälk mit Triglyphen, Giebelverdachungen, Säulen, Balustraden, Amphoren |
+| `brick` Gründerzeit | `b`, `y` | Backsteinverband, Segmentbögen mit Schlussstein, Sprossenfenster, Ladenfronten mit Schild |
+| `modern` Moderne | `n`, `u` | Putzfassade mit Fugen, große Verglasung, Vordächer, Glasbrüstungen, Klimageräte |
+| `bamboo` Tropen | `p` | Bambusstangen auf Stelzen, Rollmatten, Perlenvorhang, Bambustreppe, Obststand |
 
 **Wandtypen** (`bld_{bauweise}_wall_{typ}_{ground|upper}`): `plain`, `window`, `window2`,
 `door`, `door_double`, `shop` (Schaufenster mit Markise und Auslage), `balcony` (nur OG).
@@ -150,8 +158,32 @@ verbundene Häuser). Dachüberstände werden an Innenecken auf Gehrung geschnitt
 prüft auf Zufallsgebäuden, dass jede Dachfläche genau einmal bedeckt ist und überall exakt
 die Feldhöhe hat.
 
-**Baustile** sind Palettensätze wie die Biome: Fachwerk `t`, Stein `s`, Lehm `a`,
-Mediterran `w`, Holzhütte `l` (`catalog.json → styles`). Im Winter liegt auf jedem Dach Schnee.
+**Baustile** sind Palettensätze wie die Biome (`catalog.json → styles`, mit Region, Epoche,
+Bauweise und Dachprofil). Im Winter liegt auf jedem Dach Schnee.
+
+| Stil | Buchstabe | Region | Epoche | Dach |
+|---|---|---|---|---|
+| Fachwerk, Stein, Holzhütte | `t` `s` `l` | Mitteleuropa, Norden | Mittelalter | Walm |
+| Lehm, Mediterran | `a` `w` | Südwesten, Mittelmeer | Mittelalter | Walm |
+| Orient, Kasbah | `o` `k` | Orient | Mittelalter | flach mit Zinnen |
+| Japan, China | `j` `c` | Ostasien | Edo, Ming | geschwungen |
+| Römisch, Griechisch | `r` `g` | Mittelmeer | Antike | Walm |
+| Backstein, Klinker | `b` `y` | Mitteleuropa | Gründerzeit | Walm (Schiefer) |
+| Modern, Beton | `n` `u` | überall | Moderne | flach mit Attika |
+| Tropen | `p` | Tropen | zeitlos | Stroh |
+
+**Dachprofile:** Alle Profile nutzen dasselbe Feld und dieselbe Maskentabelle; der Auflöser
+hängt nur das Profil an die Kachel-ID (`roof_123` → `roof_curved_123`). `curved` ist unten flach
+und oben steil, mit hochgezogenen Ecken. `thatch` ist steil und dick. `flat` und `flatc` sind
+Flachdächer mit Attika bzw. Zinnen und Wasserspeiern. Benachbarte Zellen teilen sich ein Dach
+nur bei gleichem Profil, Gauben gibt es nur auf Walmdächern.
+
+**Wahrzeichen** sind fertige Einzelmodelle (`kit: landmark`, `extras.landmark` mit
+Grundfläche in Zellen und empfohlenem Stil, Eingang nach +Z): Pagode, Torii, Pavillon,
+Steinlaterne, Minarett, Kuppelbau, Beduinenzelt, Obelisk, Pyramide, Tempel, Säulenruine,
+Windmühle, Kapelle, Wachturm, Leuchtturm, Fabrikschlot, Jurte, Tipi, Rundhütte, Pfahlhütte, Iglu.
+
+`viewer/towns_map.txt` ist eine Beispielstadt mit allen Vierteln (im Viewer „Städte“).
 
 **Kartenformat:** Nach dem Gelände folgt eine Zeile `---` und die Gebäudeebene in denselben
 Maßen: `.` = nichts, sonst Geschosszahl + Stil + optionale Türseiten (+ `x` für Ruine)

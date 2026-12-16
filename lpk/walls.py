@@ -25,6 +25,8 @@ PLINTH_H = 0.5
 BEAM_H = 0.2
 TOP_PILLAR = 2.85
 FAMILIES = ("timber", "masonry", "log", "plaster")
+WORLD_FAMILIES = ("oriental", "asian", "classical", "brick", "modern", "bamboo")   # lpk/walls_world.py
+ALL_FAMILIES = FAMILIES + WORLD_FAMILIES
 
 # openings per kind: (x0, x1, y0, y1, arched)
 OPENINGS = {
@@ -74,15 +76,32 @@ def prism(poly, z0, z1, color):
     return mesh
 
 
-def arch_poly(x0, x1, y_spring, seg=8):
-    """Semicircle top of an arched opening (points from left spring point to right)."""
-    r = (x1 - x0) / 2; cx = (x0 + x1) / 2
+ARCH_RISE = {True: 0.5, "round": 0.5, "pointed": math.sqrt(3) / 2, "seg": 0.2}
+
+
+def arch_poly(x0, x1, y_spring, seg=8, shape=True):
+    """Top of an arched opening, points from left spring point to right (apex in the middle).
+    shape: True/"round" semicircle, "pointed" equilateral (two arcs), "seg" segmental."""
+    w = x1 - x0; cx = (x0 + x1) / 2
+    seg += seg % 2
+    if shape == "pointed":
+        h = seg // 2
+        left = [(x1 + w * math.cos(math.pi - math.pi / 3 * i / h), y_spring + w * math.sin(math.pi - math.pi / 3 * i / h)) for i in range(h + 1)]
+        right = [(x0 + w * math.cos(math.pi / 3 * (1 - i / h)), y_spring + w * math.sin(math.pi / 3 * (1 - i / h))) for i in range(1, h + 1)]
+        return left + right
+    if shape == "seg":
+        r = ARCH_RISE["seg"] * w
+        R = (w * w / 4 + r * r) / (2 * r)
+        a0 = math.asin((w / 2) / R)
+        cy = y_spring + r - R
+        return [(cx - R * math.sin(a0 * (1 - 2 * i / seg)), cy + R * math.cos(a0 * (1 - 2 * i / seg))) for i in range(seg + 1)]
+    r = w / 2
     return [(cx - r * math.cos(math.pi * i / seg), y_spring + r * math.sin(math.pi * i / seg)) for i in range(seg + 1)]
 
 
 def opening_top(o):
     x0, x1, y0, y1, arched = o
-    return y1 + ((x1 - x0) / 2 if arched else 0)
+    return y1 + (ARCH_RISE[arched] * (x1 - x0) if arched else 0)
 
 
 def panel(openings, y0, y1, color, z0=-WALL_T / 2, z1=WALL_T / 2, x0=X0, x1=X1):
@@ -99,7 +118,7 @@ def panel(openings, y0, y1, color, z0=-WALL_T / 2, z1=WALL_T / 2, x0=X0, x1=X1):
     for o in openings:
         if o[4]:
             ox0, ox1, _, oy1, _ = o
-            arc = arch_poly(ox0, ox1, oy1)
+            arc = arch_poly(ox0, ox1, oy1, shape=o[4])
             top = opening_top(o)
             mid = len(arc) // 2
             left = [(ox0, oy1)] + [(ox0, top)] + [arc[k] for k in range(mid, 0, -1)]
@@ -149,7 +168,7 @@ def glass_window(o, z=0.0, mullions=True, recess=0.0):
     x0, x1, y0, y1, arched = o
     parts = []
     if arched:
-        poly = [(x0, y0), (x1, y0)] + arch_poly(x0, x1, y1)[::-1]
+        poly = [(x0, y0), (x1, y0)] + arch_poly(x0, x1, y1, shape=arched)[::-1]
         parts.append(prism(poly[::-1], z - 0.015 + recess, z + 0.015 + recess, C.GLASS))
     else:
         parts.append(slab(x0, x1, y0, y1, z - 0.015 + recess, z + 0.015 + recess, C.GLASS))
@@ -192,7 +211,7 @@ def plank_door(o, z, double=False):
         hx = b - 0.1 if (b - a) > 0.4 else (a + b) / 2
         parts.append(slab(hx - 0.03, hx + 0.03, y0 + 1.0, y0 + 1.08, z - 0.08, z - 0.03, C.METAL))
     if arched:
-        poly = [(x0, y1), (x1, y1)] + arch_poly(x0, x1, y1)[::-1]
+        poly = [(x0, y1), (x1, y1)] + arch_poly(x0, x1, y1, shape=arched)[::-1]
         parts.append(prism(poly[::-1], z - 0.03, z + 0.03, C.DOOR))
     return parts
 
@@ -470,6 +489,9 @@ def _fill_openings(family, kind, openings, ground, rng):
 
 
 def wall(family, kind, ground, seed=0):
+    if family in WORLD_FAMILIES:
+        from . import walls_world
+        return walls_world.wall(family, kind, ground, seed)
     rng = np.random.default_rng(seed)
     openings = [tuple(o) for o in OPENINGS[kind]]
     if family in ("masonry", "plaster") and kind in ("window", "door", "door_double", "shop"):
@@ -490,6 +512,9 @@ def wall(family, kind, ground, seed=0):
 
 # ------------------------------------------------------------------ pillars
 def pillar(family, ground=True, top=False, seed=0):
+    if family in WORLD_FAMILIES:
+        from . import walls_world
+        return walls_world.pillar(family, ground, top, seed)
     rng = np.random.default_rng(seed)
     h = TOP_PILLAR if top else STOREY
     P = PILLAR / 2
@@ -547,6 +572,9 @@ def _jagged(rng, lo, hi, n=7, tilt=0.0):
 def ruin_wall(family, variant="a", seed=0):
     """Broken wall: jagged top, charred edges, fallen pieces. Variants:
     a half height, b one side standing, c low stub with a window opening, tall: 2 storeys."""
+    if family in WORLD_FAMILIES:
+        from . import walls_world
+        return walls_world.ruin_wall(family, variant, seed)
     rng = np.random.default_rng(seed)
     lo, hi, tilt = {"a": (1.0, 1.9, 0.0), "b": (0.6, 1.1, 1.6), "c": (0.5, 0.9, 0.0), "tall": (2.2, 3.6, 1.0)}[variant]
     xs, hs = _jagged(rng, lo, hi, 8, tilt)
@@ -603,6 +631,9 @@ def ruin_wall(family, variant="a", seed=0):
 
 
 def ruin_pillar(family, seed=0):
+    if family in WORLD_FAMILIES:
+        from . import walls_world
+        return walls_world.ruin_pillar(family, seed)
     rng = np.random.default_rng(seed)
     h = rng.uniform(0.9, 1.8)
     P = PILLAR / 2

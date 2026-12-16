@@ -17,7 +17,7 @@ dist = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "dist")
 rust = sys.argv[2] if len(sys.argv) > 2 else None
 catalog = json.loads((dist / "catalog.json").read_text())
 
-maps = [(root / "viewer" / "demo_map.txt").read_text()]
+maps = [(root / "viewer" / "demo_map.txt").read_text(), (root / "viewer" / "towns_map.txt").read_text()]
 rng = random.Random(11)
 for _ in range(60):
     g = random_map(rng)

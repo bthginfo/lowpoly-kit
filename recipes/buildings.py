@@ -13,12 +13,15 @@ BUILDING = {
     "wall_outside": "-Z (wall pieces are modeled along X, centered on the cell edge)",
     "roof": {"slope": B.SLOPE, "ridge_height": round(B.SLOPE * B.CAP_D, 4), "overhang": B.OVER,
              "y_offset": B.ROOF_Y},
-    "families": list(Wl.FAMILIES),
+    "families": list(Wl.ALL_FAMILIES),
     "ground_kinds": list(Wl.GROUND_KINDS), "upper_kinds": list(Wl.UPPER_KINDS),
     "pillar_top": "use *_top pillars where no pillar continues above (stays under the eaves)",
     "dormer": "on a top-storey edge whose neighbours along the edge and the cell behind belong to the building",
 }
-ROOF = {"mask": "mask8", "neighbors": "intact cells of any building with at least as many storeys", "table": {}}
+ROOF = {"mask": "mask8", "neighbors": "intact cells with at least as many storeys and the same roof profile",
+        "profiles": ["hip", "curved", "thatch", "flat", "flatc"],
+        "profile_ids": "hip: roof_<mask> from the table; other profiles: roof_<profile>_<mask> (same mask and rotation)",
+        "dormer": "only on hip roofs", "table": {}}
 FORT = {"mask": "mask4", "neighbors": "fort cells and building cells", "types": list(F.TYPES), "tables": {}}
 
 
@@ -28,7 +31,7 @@ def _piece(mesh, extras, collider="aabb"):
 
 # ---------------------------------------------------------------- walls ---
 _seed = [1000]
-for fam in Wl.FAMILIES:
+for fam in Wl.ALL_FAMILIES:
     for lvl, kinds in (("ground", Wl.GROUND_KINDS), ("upper", Wl.UPPER_KINDS)):
         for kind in kinds:
             _seed[0] += 1
@@ -83,6 +86,17 @@ for _mask in _roof_canon:
         return fn
     asset(f"roof_{_mask:03d}", "building", ["building", "roof"], [{"seed": 0, "suffix": ""}],
           name=f"Dach {_mask:03d}")(_mrf())
+    for _prof in ("curved", "thatch", "flat", "flatc"):
+        def _mrp2(mask=_mask, prof=_prof):
+            def fn(rng):
+                res = B.roof_tile(mask, prof) if prof in B.PROFILES else B.flat_roof_tile(mask, prof == "flatc")
+                parts = [(res["top"] + res["rest"], "palette")]
+                if len(res["detail"].f):
+                    parts.append((res["detail"], "detail"))
+                return {"parts": parts, "collider": {"shape": "mesh"}, "extras": {"building": {"piece": "roof", "mask": mask, "profile": prof}}}
+            return fn
+        asset(f"roof_{_prof}_{_mask:03d}", "building", ["building", "roof", _prof], [{"seed": 0, "suffix": ""}],
+              name=f"Dach {_prof} {_mask:03d}")(_mrp2())
 
 # ----------------------------------------------------------------- forts ---
 for ft in F.TYPES:

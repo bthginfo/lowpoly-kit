@@ -10,9 +10,9 @@ from lpk import palette, gltf                     # noqa: E402
 from lpk.geo import Mesh                          # noqa: E402
 from lpk.recipe import REGISTRY                   # noqa: E402
 import recipes.nature, recipes.props, recipes.terrain, recipes.terrain_props, recipes.biome_props  # noqa: E402,F401
-import recipes.buildings, recipes.building_props  # noqa: E402,F401
+import recipes.buildings, recipes.building_props, recipes.landmarks  # noqa: E402,F401
 
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 OUT = pathlib.Path(__file__).parent / "dist"
 
 
@@ -65,7 +65,8 @@ def main():
                        "emissive": {cw: f"palettes/{cw}_{b}_emissive.png" for cw in palette.COLORWAYS}}
                    for b, v in palette.BIOMES.items()},
         "default_biome": "meadow",
-        "styles": {k: {"letter": v["letter"], "name": v["name"], "family": v["family"],
+        "styles": {k: {"letter": v["letter"], "name": v["name"], "family": v["family"], "roof": v["roof"],
+                       "region": v["region"], "epoch": v["epoch"],
                        "palettes": {cw: f"palettes/{cw}_{k}.png" for cw in palette.COLORWAYS},
                        "emissive": {cw: f"palettes/{cw}_{k}_emissive.png" for cw in palette.COLORWAYS}}
                    for k, v in palette.STYLES.items()},
@@ -79,6 +80,7 @@ def main():
     shutil.copy(root / "adapters" / "three" / "lowpoly-kit-three.js", OUT / "lowpoly-kit-three.js")
     shutil.copy(root / "adapters" / "three" / "lowpoly-kit-terrain.js", OUT / "lowpoly-kit-terrain.js")
     shutil.copy(root / "viewer" / "demo_map.txt", OUT / "demo_map.txt")
+    shutil.copy(root / "viewer" / "towns_map.txt", OUT / "towns_map.txt")
     print(f"{len(items)} models, {sum(i['triangles'] for i in items)} triangles total")
     for i in items:
         print(f"  {i['id']:22} {i['triangles']:5} tris")

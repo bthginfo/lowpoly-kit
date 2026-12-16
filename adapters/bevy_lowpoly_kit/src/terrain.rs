@@ -266,12 +266,16 @@ pub struct RoofInfo {
     pub y_offset: f32,
 }
 
-/// A building style: palette per season and the building tradition (wall family).
+fn hip_roof() -> String { "hip".into() }
+
+/// A building style: palette per season, building tradition (wall family) and roof profile.
 #[derive(Debug, Clone, Deserialize)]
 pub struct StyleInfo {
     pub letter: String,
     pub name: String,
     pub family: String,
+    #[serde(default = "hip_roof")]
+    pub roof: String,
     pub palettes: HashMap<String, String>,
     pub emissive: HashMap<String, String>,
 }
@@ -334,6 +338,12 @@ pub fn resolve_buildings(
     };
     let intact = |i: i32, j: i32| -> u8 {
         match cell(i, j) { Some(BuildingCell::Building(n, _, m)) if !m.contains('x') => *n, _ => 0 }
+    };
+    let profile = |i: i32, j: i32| -> Option<&str> {
+        match cell(i, j) {
+            Some(BuildingCell::Building(_, st, _)) => by_letter.get(st).map(|k| styles[*k].roof.as_str()),
+            _ => None,
+        }
     };
     let any_storeys = |i: i32, j: i32| -> u8 {
         match cell(i, j) { Some(BuildingCell::Building(n, _, _)) => *n, _ => 0 }
@@ -423,17 +433,21 @@ pub fn resolve_buildings(
                             }
                         }
                     }
+                    let prof = styles[style].roof.as_str();
+                    let same = |a: i32, b: i32| intact(a, b) >= n && profile(a, b) == Some(prof);
                     let mut m = 0u8;
                     for (bit, (dx, dz)) in NB8.iter().enumerate() {
-                        if intact(i + dx, j + dz) >= n { m |= 1 << bit; }
+                        if same(i + dx, j + dz) { m |= 1 << bit; }
                     }
                     let (rid, rr) = building.roof.table[&m.to_string()].clone();
-                    add(&mut out, rid.unwrap(), [cx, y0 + n as f32 * sh + roof_y, cz], rr, style);
+                    let mut rid = rid.unwrap();
+                    if prof != "hip" { rid = format!("roof_{}_{}", prof, &rid[5..]); }
+                    add(&mut out, rid, [cx, y0 + n as f32 * sh + roof_y, cz], rr, style);
                     for (si, &d) in ORDER.iter().enumerate() {
                         let (dx, dz) = dir(d);
                         let (tx, tz) = (-dz, dx);
-                        if intact(i + dx, j + dz) < n && intact(i + tx, j + tz) >= n && intact(i - tx, j - tz) >= n
-                            && intact(i - dx, j - dz) >= n && (i * 5 + j * 3 + si as i32) % 3 == 0 {
+                        if prof == "hip" && !same(i + dx, j + dz) && same(i + tx, j + tz) && same(i - tx, j - tz)
+                            && same(i - dx, j - dz) && (i * 5 + j * 3 + si as i32) % 3 == 0 {
                             add(&mut out, "dormer".into(), [cx + dx as f32 * ts / 2.0, y0 + n as f32 * sh + roof_y, cz + dz as f32 * ts / 2.0],
                                 edge_rot(d), style);
                         }

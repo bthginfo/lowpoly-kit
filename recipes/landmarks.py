@@ -1,0 +1,700 @@
+"""Kit: landmarks. Complete special buildings from every region and epoch, each placed as one
+model. Origin = centre of the footprint on the ground, entrance towards +Z (south).
+extras.landmark: footprint in cells (2 m), recommended style palette (spawn with that style)."""
+import math
+import numpy as np
+
+from lpk.geo import Mesh, merge, box, cylinder, icosphere, lathe
+from lpk.palette import C
+from lpk.recipe import asset
+from lpk import building as B
+from lpk.walls import slab, prism, arch_poly, beam, stone_row
+from lpk.walls_world import pole, paper_lantern, lattice, fill, arch_band, _column, amphora
+from lpk.building import _rod
+
+
+def _lm(parts, fp, style, detail=None, collider="aabb"):
+    ps = [(merge(*[p for p in parts if len(p.f)]), "palette")]
+    if detail:
+        d = merge(*[p for p in detail if len(p.f)])
+        if len(d.f):
+            ps.append((d, "detail"))
+    return {"parts": ps, "collider": collider, "extras": {"landmark": {"footprint": fp, "style": style}}}
+
+
+def _curved_roof(scale_xz, scale_y, y, profile="curved"):
+    """A whole free-standing roof (mask 0) scaled to the footprint: (top+rest, detail)."""
+    r = B.roof_tile(0, profile)
+    body = (r["top"] + r["rest"]).scale(scale_xz, scale_y, scale_xz).move(0, y, 0)
+    det = r["detail"].scale(scale_xz, scale_y, scale_xz).move(0, y, 0)
+    return body, det
+
+
+def _finial(y, h=1.0, color=C.ACCENT_DARK):
+    prof = [(0.0, 0), (0.12, 0.0), (0.12, 0.08), (0.05, 0.12)]
+    yy = 0.12
+    for k in range(5):
+        prof += [(0.11 - k * 0.012, yy + 0.02), (0.11 - k * 0.012, yy + 0.06), (0.04, yy + 0.09)]
+        yy += 0.11
+    prof += [(0.03, h - 0.1), (0.06, h - 0.06), (0.0, h)]
+    return lathe(prof, 8, color).move(0, y, 0)
+
+
+# ------------------------------------------------------------------ Ostasien
+@asset("pagoda", "landmark", ["landmark", "asia", "temple", "tower"], [{"seed": 1100, "suffix": ""}], name="Pagode")
+def pagoda(rng):
+    parts, det = [], []
+    parts.append(slab(-2.3, 2.3, 0, 0.45, -2.3, 2.3, C.PLINTH))                     # platform
+    parts += stone_row(-2.3, 2.3, 0, 0.45, -2.3, rng, [C.PLINTH, C.STONE, C.STONE_DARK], (0.02, 0.04), 0.4, 0.7)
+    parts.append(slab(-0.7, 0.7, -0.1, 0.25, 2.3, 2.9, C.STONE_LIGHT))             # steps
+    parts.append(slab(-0.6, 0.6, 0.25, 0.45, 2.3, 2.55, C.STONE_LIGHT))
+    y = 0.45
+    for tier, (half, h) in enumerate(((1.7, 2.6), (1.35, 1.9), (1.05, 1.7), (0.8, 1.5))):
+        parts.append(slab(-half, half, y, y + h, -half, half, C.WALL))
+        for sx in (-1, 1):
+            for sz in (-1, 1):
+                parts.append(cylinder(0.11, 0.1, h, 8, C.TRIM).move(sx * (half - 0.02), y, sz * (half - 0.02)))
+        for face in range(4):                                                      # lattice panels and rail
+            for k in range(3 if tier == 0 else 2):
+                n = 3 if tier == 0 else 2
+                cx = -half + 2 * half * (k + 0.5) / n
+                pnl = []
+                pnl.append(slab(cx - half / n * 0.7, cx + half / n * 0.7, y + 0.5, y + h - 0.45, -half - 0.03, -half + 0.01, C.PAPER))
+                pnl += lattice((cx - half / n * 0.7, cx + half / n * 0.7, y + 0.5, y + h - 0.45, False), -half - 0.04, 0.12, 0.2,
+                               C.TRIM_DARK, w=0.025, d=0.02)
+                parts += [m.rot("y", 90 * face) for m in pnl]
+            parts.append(slab(-half, half, y + h - 0.32, y + h - 0.2, -half - 0.05, -half + 0.02, C.ACCENT).rot("y", 90 * face))
+            parts.append(slab(-half, half, y, y + 0.35, -half - 0.03, -half + 0.02, C.TRIM).rot("y", 90 * face))
+        if tier == 0:                                                              # doorway
+            parts.append(slab(-0.45, 0.45, y, y + 2.0, half - 0.01, half + 0.04, C.TRIM_DARK))
+            parts.append(slab(-0.55, 0.55, y + 2.0, y + 2.12, half - 0.01, half + 0.07, C.TRIM))
+            parts += paper_lantern(-0.85, y + 2.35, half + 0.35)
+            parts += paper_lantern(0.85, y + 2.35, half + 0.35)
+            parts += [slab(-0.88, -0.82, y + 2.3, y + 2.36, half, half + 0.38, C.TRIM_DARK),
+                      slab(0.82, 0.88, y + 2.3, y + 2.36, half, half + 0.38, C.TRIM_DARK)]
+        for k in range(8):                                                         # bracket blocks
+            t = -half + 2 * half * (k + 0.5) / 8
+            for face in range(4):
+                parts.append(slab(t - 0.08, t + 0.08, y + h - 0.2, y + h, -half - 0.16, -half, C.TRIM_DARK).rot("y", 90 * face))
+        y += h
+        body, d = _curved_roof(half * 0.98 + 0.05, 0.42 if tier < 3 else 0.75, y + 0.05)
+        parts.append(body); det.append(d)
+        for sx in (-1, 1):                                                         # wind bells at the corners
+            for sz in (-1, 1):
+                cx, cz = sx * (half * 1.35 + 0.15), sz * (half * 1.35 + 0.15)
+                parts.append(slab(cx - 0.01, cx + 0.01, y - 0.2, y + 0.4, cz - 0.01, cz + 0.01, C.METAL))
+                parts.append(cylinder(0.07, 0.04, 0.14, 6, C.ACCENT_DARK).move(cx, y - 0.34, cz))
+        y += 0.35 if tier < 3 else 0.9
+    parts.append(_finial(y - 0.05, 2.2))
+    return _lm(parts, [3, 3], "japan", det, {"shape": "mesh"})
+
+
+@asset("torii", "landmark", ["landmark", "asia", "gate", "shrine"], [{"seed": 1101, "suffix": ""}], name="Torii")
+def torii(rng):
+    parts = []
+    for sx in (-1, 1):
+        parts.append(cylinder(0.17, 0.14, 3.6, 10, C.ACCENT).move(sx * 1.35, 0, 0))
+        parts.append(cylinder(0.23, 0.23, 0.35, 10, C.TRIM_DARK).move(sx * 1.35, 0, 0))
+        parts.append(slab(sx * 1.35 - 0.2, sx * 1.35 + 0.2, 0, 0.08, -0.2, 0.2, C.STONE))
+    parts.append(slab(-1.9, 1.9, 2.75, 2.98, -0.1, 0.1, C.ACCENT))                  # nuki
+    parts.append(slab(-0.12, 0.12, 2.98, 3.55, -0.08, 0.08, C.ACCENT))              # gakuzuka
+    parts.append(slab(-0.32, 0.32, 3.0, 3.48, -0.12, -0.08, C.TRIM_DARK))           # name plaque
+    parts.append(slab(-0.25, 0.25, 3.07, 3.41, -0.13, -0.12, C.ACCENT_DARK))
+    n = 14                                                                           # kasagi: curved top beam
+    pts = [(-2.45 + 4.9 * k / n, 3.6 + 0.32 * (abs(-1 + 2 * k / n)) ** 2.4) for k in range(n + 1)]
+    for (x0, y0), (x1, y1) in zip(pts[:-1], pts[1:]):
+        parts.append(beam(x0, y0, x1, y1, 0.22, 0.3, 0, C.ACCENT))
+        parts.append(beam(x0, y0 + 0.22, x1, y1 + 0.22, 0.16, 0.36, 0, C.TRIM_DARK))
+    return _lm(parts, [3, 1], "japan")
+
+
+@asset("pavilion", "landmark", ["landmark", "asia", "pavilion", "garden"], [{"seed": 1102, "suffix": ""}], name="Pavillon")
+def pavilion(rng):
+    parts, det = [], []
+    parts.append(slab(-1.6, 1.6, 0, 0.4, -1.6, 1.6, C.PLINTH))
+    parts.append(slab(-1.7, 1.7, 0.36, 0.44, -1.7, 1.7, C.STONE_LIGHT))
+    parts.append(slab(-0.6, 0.6, 0, 0.2, 1.6, 2.0, C.STONE_LIGHT))
+    for sx in (-1, 1):
+        for sz in (-1, 1):
+            parts.append(cylinder(0.11, 0.1, 2.5, 10, C.ACCENT).move(sx * 1.35, 0.44, sz * 1.35))
+            parts.append(cylinder(0.16, 0.16, 0.14, 10, C.STONE).move(sx * 1.35, 0.44, sz * 1.35))
+    for face in range(4):
+        parts.append(slab(-1.45, 1.45, 2.6, 2.95, -1.45, -1.3, C.TRIM).rot("y", 90 * face))
+        parts.append(slab(-1.3, 1.3, 2.62, 2.75, -1.47, -1.44, C.ACCENT_DARK).rot("y", 90 * face))
+        for x in np.linspace(-1.2, 1.2, 7):                                         # fretwork frieze
+            parts.append(slab(x - 0.06, x + 0.06, 2.35, 2.6, -1.37, -1.33, C.ACCENT).rot("y", 90 * face))
+        if face != 2:                                                                # bench rails
+            parts.append(slab(-1.25, 1.25, 0.85, 0.92, -1.4, -1.2, C.ACCENT).rot("y", 90 * face))
+            parts.append(slab(-1.25, 1.25, 0.44, 0.85, -1.36, -1.3, C.TRIM).rot("y", 90 * face))
+    body, d = _curved_roof(1.75, 0.8, 3.0)
+    parts.append(body); det.append(d)
+    parts.append(_finial(3.0 + 1.28, 0.7, C.ACCENT_DARK))
+    parts += paper_lantern(0, 2.55, 0, 0.16, 0.36)
+    return _lm(parts, [2, 2], "china", det, {"shape": "mesh"})
+
+
+@asset("stone_lantern", "landmark", ["landmark", "asia", "lantern", "garden"], [{"seed": 1103, "suffix": ""}], name="Steinlaterne")
+def stone_lantern(rng):
+    prof = [(0.0, 0), (0.32, 0), (0.32, 0.12), (0.12, 0.18), (0.1, 0.9), (0.26, 0.98), (0.26, 1.05), (0.0, 1.05)]
+    parts = [lathe(prof, 6, C.STONE)]
+    parts.append(slab(-0.2, 0.2, 1.05, 1.42, -0.2, 0.2, C.STONE_LIGHT))
+    for face in range(4):
+        parts.append(slab(-0.1, 0.1, 1.12, 1.34, -0.205, -0.19, C.LAMP).rot("y", 90 * face))
+    parts.append(lathe([(0.45, 0), (0.42, 0.06), (0.15, 0.3), (0.0, 0.32)], 6, C.STONE).move(0, 1.42, 0))
+    parts.append(icosphere(0.08, 0, C.STONE_LIGHT).move(0, 1.78, 0))
+    parts.append(icosphere(0.18, 1, C.CLIFF_MOSS).scale(1, 0.4, 1).move(0.15, 1.6, 0.1))
+    return _lm(parts, [1, 1], "japan")
+
+
+# --------------------------------------------------------------------- Orient
+@asset("minaret", "landmark", ["landmark", "orient", "tower"], [{"seed": 1110, "suffix": ""}], name="Minarett")
+def minaret(rng):
+    parts = []
+    parts.append(slab(-0.95, 0.95, 0, 3.2, -0.95, 0.95, C.WALL))                     # square base
+    parts.append(slab(-1.0, 1.0, 0, 0.35, -1.0, 1.0, C.WALL_DARK))
+    door = (-0.4, 0.4, 0.0, 1.5, "pointed")
+    parts.append(fill(door, 0.94, 0.97, C.DOOR))
+    parts += arch_band(door, 0.0, 0.08, 0.97, 0.03, C.ACCENT, C.CREAM, 12)
+    for face in range(4):
+        for k in range(9):
+            x = -0.85 + k * 0.2
+            parts.append(slab(x, x + 0.16, 2.7, 2.86, -0.97, -0.95, (C.ACCENT, C.CREAM, C.ACCENT_DARK)[k % 3]).rot("y", 90 * face))
+    parts.append(lathe([(0.98, 0), (0.98, 0.15), (0.7, 0.4)], 8, C.WALL_DARK, phase=math.pi / 8).move(0, 3.2, 0))
+    y = 3.6
+    parts.append(cylinder(0.7, 0.62, 5.0, 8, C.WALL, phase=math.pi / 8).move(0, y, 0))   # shaft
+    for k, yy in enumerate((y + 1.2, y + 2.9)):
+        parts.append(cylinder(0.72, 0.72, 0.22, 8, C.ACCENT, phase=math.pi / 8).move(0, yy, 0))
+        win = (-0.12, 0.12, yy + 0.5, yy + 0.95, "pointed")
+        parts.append(fill(win, -0.68, -0.64, C.TRIM_DARK).rot("y", 180 * k))
+    y += 5.0
+    parts.append(lathe([(0.62, 0), (1.05, 0.45), (1.05, 0.6)], 8, C.WALL_DARK, phase=math.pi / 8).move(0, y, 0))  # muqarnas corbel
+    y += 0.6
+    for k in range(16):                                                              # balcony parapet
+        a = 2 * math.pi * k / 16
+        parts.append(slab(-0.17, 0.17, 0, 0.55 if k % 2 == 0 else 0.4, -0.05, 0.05, C.WALL)
+                     .rot("y", -math.degrees(a) + 90).move(math.cos(a) * 1.0, y, math.sin(a) * 1.0))
+    parts.append(cylinder(1.05, 1.05, 0.08, 16, C.ACCENT).move(0, y + 0.37, 0))
+    parts.append(cylinder(0.5, 0.48, 2.2, 8, C.WALL, phase=math.pi / 8).move(0, y, 0))   # upper shaft
+    for k in range(4):
+        win = (-0.12, 0.12, y + 0.6, y + 1.3, "pointed")
+        parts.append(fill(win, -0.52, -0.46, C.TRIM_DARK).rot("y", 90 * k))
+    y += 2.2
+    parts.append(cylinder(0.62, 0.62, 0.15, 8, C.ACCENT_DARK, phase=math.pi / 8).move(0, y, 0))
+    parts.append(lathe([(0.55, 0), (0.62, 0.2), (0.55, 0.5), (0.3, 0.8), (0.08, 1.0), (0.0, 1.05)], 10, C.ACCENT).move(0, y + 0.15, 0))
+    parts.append(_finial(y + 1.15, 1.0, C.FLOWER_YELLOW))
+    parts.append(cylinder(0.12, 0.12, 0.03, 10, C.FLOWER_YELLOW).rot("x", 90).move(0, y + 2.25, 0))
+    return _lm(parts, [1, 1], "orient")
+
+
+@asset("domed_hall", "landmark", ["landmark", "orient", "dome", "hall"], [{"seed": 1111, "suffix": ""}], name="Kuppelbau")
+def domed_hall(rng):
+    parts = []
+    H = 4.2
+    parts.append(slab(-1.9, 1.9, 0, H, -1.9, 1.9, C.WALL))
+    parts.append(slab(-2.0, 2.0, 0, 0.4, -2.0, 2.0, C.WALL_DARK))
+    for face in range(4):
+        f = []
+        big = (-0.8, 0.8, 0.0, 2.1, "pointed") if face == 2 else (-0.45, 0.45, 1.3, 2.5, "pointed")
+        f.append(fill(big, -1.93, -1.88, C.TRIM_DARK if face != 2 else C.ACCENT_DARK))
+        f += arch_band(big, 0.0, 0.1, -1.94, 0.03, C.ACCENT, C.CREAM, 14)
+        if face == 2:                                                                # iwan portal
+            f.append(slab(-1.15, 1.15, 0, 3.75, -2.08, -1.9, C.WALL))
+            f.append(fill((-0.85, 0.85, 0.0, 2.2, "pointed"), -2.1, -2.06, C.ACCENT_DARK))
+            f += arch_band((-0.85, 0.85, 0.0, 2.2, "pointed"), 0.0, 0.11, -2.11, 0.03, C.ACCENT, C.CREAM, 14)
+            f.append(fill((-0.5, 0.5, 0.0, 1.6, "pointed"), -2.12, -2.09, C.DOOR))
+            for k in range(13):
+                x = -1.1 + k * 0.17
+                f.append(slab(x, x + 0.14, 3.3, 3.6, -2.1, -2.08, (C.ACCENT, C.CREAM)[k % 2]))
+            for k in range(7):
+                x = -1.1 + k * 0.36
+                f.append(slab(x, x + 0.18, 3.75, 4.0, -2.08, -1.95, C.WALL))
+        else:
+            f += lattice(big, -1.9, 0.08, 0.08, C.TRIM, diag=True)
+        for k in range(22):
+            x = -1.9 + k * 3.8 / 22
+            f.append(slab(x, x + 0.15, H - 0.45, H - 0.3, -1.93, -1.9, (C.ACCENT, C.CREAM, C.ACCENT_DARK, C.CREAM)[k % 4]))
+        parts += [m.rot("y", 90 * face + 180) for m in f]
+    for sx in (-1, 1):                                                               # corner turrets
+        for sz in (-1, 1):
+            parts.append(cylinder(0.22, 0.22, H + 0.6, 8, C.WALL).move(sx * 1.9, 0, sz * 1.9))
+            parts.append(lathe([(0.25, 0), (0.25, 0.1), (0.15, 0.35), (0.0, 0.5)], 8, C.ACCENT).move(sx * 1.9, H + 0.6, sz * 1.9))
+    parts.append(cylinder(1.5, 1.5, 0.7, 16, C.WALL).move(0, H, 0))                  # drum
+    for k in range(16):
+        a = 2 * math.pi * (k + 0.5) / 16
+        win = slab(-0.08, 0.08, H + 0.15, H + 0.55, -0.03, 0.03, C.TRIM_DARK)
+        parts.append(win.rot("y", -math.degrees(a) + 90).move(math.cos(a) * 1.5, 0, math.sin(a) * 1.5))
+    parts.append(cylinder(1.55, 1.55, 0.1, 16, C.ACCENT).move(0, H + 0.7, 0))
+    prof = [(1.5, 0), (1.62, 0.35), (1.6, 0.8), (1.4, 1.25), (1.05, 1.65), (0.6, 2.0), (0.2, 2.3), (0.0, 2.42)]
+    dome = lathe(prof, 16, C.ACCENT).paint(lambda n, c: C.ACCENT_DARK if n[1] < 0.45 else None)
+    parts.append(dome.move(0, H + 0.8, 0))
+    for k in range(16):                                                              # dome ribs
+        a = 2 * math.pi * k / 16
+        for (r0, y0), (r1, y1) in zip(prof[:-2], prof[1:-1]):
+            parts.append(_rod(np.array([math.cos(a) * (r0 + 0.02), H + 0.8 + y0, math.sin(a) * (r0 + 0.02)]),
+                              np.array([math.cos(a) * (r1 + 0.02), H + 0.8 + y1, math.sin(a) * (r1 + 0.02)]), 0.03, C.CREAM, 4))
+    parts.append(_finial(H + 3.2, 1.0, C.FLOWER_YELLOW))
+    return _lm(parts, [2, 2], "orient", collider={"shape": "mesh"})
+
+
+@asset("bedouin_tent", "landmark", ["landmark", "orient", "desert", "tent"], [{"seed": 1112, "suffix": ""}], name="Beduinenzelt")
+def bedouin_tent(rng):
+    parts = []
+    poles = [(-1.6, -1.1, 1.5), (0, -1.1, 1.9), (1.6, -1.1, 1.5), (-1.6, 1.1, 1.5), (0, 1.1, 1.9), (1.6, 1.1, 1.5),
+             (-1.6, 0, 1.75), (0, 0, 2.15), (1.6, 0, 1.75)]
+    for x, z, h in poles:
+        parts.append(cylinder(0.04, 0.035, h, 5, C.WOOD).move(x, 0, z))
+    # cloth: quads between pole tops, striped
+    grid = {(x, z): h + 0.02 for x, z, h in poles}
+    xs, zs = (-1.6, 0, 1.6), (-1.1, 0, 1.1)
+    k = 0
+    for i in range(2):
+        for j in range(2):
+            a, b, c, d = (xs[i], zs[j]), (xs[i + 1], zs[j]), (xs[i + 1], zs[j + 1]), (xs[i], zs[j + 1])
+            for n in range(4):
+                t0, t1 = n / 4, (n + 1) / 4
+                def P(u, v):
+                    x = a[0] + (b[0] - a[0]) * u; z = a[1] + (d[1] - a[1]) * v
+                    h = (grid[a] * (1 - u) * (1 - v) + grid[b] * u * (1 - v) + grid[c] * u * v + grid[d] * (1 - u) * v)
+                    return (x, h - 0.12 * math.sin(math.pi * u) * math.sin(math.pi * v), z)
+                q = [P(t0, 0), P(t1, 0), P(t1, 1), P(t0, 1)]
+                sub = []
+                for m in range(4):
+                    v0, v1 = m / 4, (m + 1) / 4
+                    sub = [P(t0, v0), P(t1, v0), P(t1, v1), P(t0, v1)]
+                    col = C.CLOTH if (n + i * 4) % 2 else C.TRIM_DARK
+                    V = sub + [(p[0], p[1] - 0.03, p[2]) for p in sub]
+                    F = [(0, 2, 1), (0, 3, 2), (4, 5, 6), (4, 6, 7)]
+                    parts.append(Mesh(V, F, [col] * 4))
+    for x0 in (-1.6, 1.6):                                                           # side walls (rolled up on one side)
+        parts.append(slab(-0.02, 0.02, 0.0, 1.45, -1.1, 1.1, C.TRIM_DARK).move(x0, 0, 0))
+    parts.append(slab(-1.6, 1.6, 0.0, 1.45, -1.12, -1.08, C.TRIM_DARK))
+    parts.append(cylinder(0.08, 0.08, 3.2, 6, C.CLOTH).rot("z", 90).move(1.6, 1.4, 1.1))
+    for k, (x, z, col) in enumerate(((-0.8, 0.1, C.CLOTH), (0.6, -0.2, C.ACCENT), (-0.1, 0.6, C.FLOWER_YELLOW))):
+        parts.append(slab(x - 0.6, x + 0.6, 0.0, 0.025, z - 0.4, z + 0.4, col))
+        parts.append(slab(x - 0.5, x + 0.5, 0.025, 0.03, z - 0.3, z + 0.3, C.CREAM))
+    for x, z in ((-1.2, -0.7), (1.1, -0.6)):
+        parts.append(icosphere(0.25, 1, C.CLOTH).scale(1, 0.5, 1).move(x, 0.1, z))
+    parts.append(lathe([(0.0, 0), (0.12, 0.0), (0.15, 0.15), (0.06, 0.3), (0.08, 0.36), (0.0, 0.36)], 7, C.FLOWER_YELLOW).move(0.2, 0.03, 0.3))
+    for z in (-1.9, 1.9):                                                            # guy ropes and pegs
+        for x in (-1.6, 0, 1.6):
+            parts.append(_rod(np.array([x, 1.4, z * 0.58]), np.array([x * 1.1, 0.05, z]), 0.012, C.CREAM, 4))
+            parts.append(slab(x * 1.1 - 0.03, x * 1.1 + 0.03, 0, 0.15, z - 0.03, z + 0.03, C.WOOD))
+    return _lm(parts, [2, 2], "orient")
+
+
+@asset("obelisk", "landmark", ["landmark", "orient", "monument"], [{"seed": 1113, "suffix": ""}], name="Obelisk")
+def obelisk(rng):
+    parts = [slab(-0.8, 0.8, 0, 0.3, -0.8, 0.8, C.PLINTH), slab(-0.6, 0.6, 0.3, 0.7, -0.6, 0.6, C.WALL_DARK)]
+    shaft = lathe([(0.42, 0), (0.3, 5.0)], 4, C.WALL, phase=math.pi / 4).move(0, 0.7, 0)
+    parts.append(shaft)
+    parts.append(lathe([(0.3, 0), (0.0, 0.5)], 4, C.FLOWER_YELLOW, phase=math.pi / 4).move(0, 5.7, 0))
+    for face in range(4):                                                            # carved glyphs
+        for k in range(10):
+            y = 1.2 + k * 0.4
+            w = 0.27 - k * 0.012
+            m = slab(-w * rng.uniform(0.3, 0.8), w * rng.uniform(0.3, 0.8), y, y + 0.08, -0.4 + k * 0.012 - 0.012, -0.4 + k * 0.012, C.WALL_DARK)
+            parts.append(m.rot("y", 90 * face))
+    return _lm(parts, [1, 1], "orient")
+
+
+@asset("pyramid", "landmark", ["landmark", "orient", "desert", "monument"], [{"seed": 1114, "suffix": ""}], name="Pyramide")
+def pyramid(rng):
+    parts = []
+    S, Hh, n = 5.8, 5.0, 14
+    for k in range(n):
+        s0 = S * (1 - k / n)
+        y0 = Hh * k / n
+        parts.append(slab(-s0, s0, y0, y0 + Hh / n, -s0, s0, C.WALL if k % 2 else C.WALL_DARK))
+    parts.append(lathe([(S / n * 1.3, 0), (0.0, Hh / n * 1.6)], 4, C.FLOWER_YELLOW, phase=math.pi / 4).move(0, Hh, 0))
+    parts.append(slab(-0.5, 0.5, 0.0, 1.2, S - 0.1, S + 0.02, C.TRIM_DARK))          # entrance
+    parts.append(slab(-0.65, 0.65, 1.2, 1.45, S - 0.2, S + 0.05, C.WALL))
+    for k in range(9):                                                               # fallen blocks
+        a = rng.uniform(0, 2 * math.pi); d = rng.uniform(S + 0.3, S + 1.2)
+        parts.append(slab(-0.2, 0.2, 0, rng.uniform(0.15, 0.3), -0.15, 0.15, C.WALL_DARK)
+                     .rot("y", rng.uniform(0, 90)).move(math.cos(a) * d, 0, math.sin(a) * d))
+    return _lm(parts, [6, 6], "orient", collider={"shape": "mesh"})
+
+
+# ---------------------------------------------------------------------- Antike
+@asset("greek_temple", "landmark", ["landmark", "antiquity", "temple"], [{"seed": 1120, "suffix": ""}], name="Tempel")
+def greek_temple(rng):
+    parts = []
+    W, L = 2.8, 3.8
+    for k, e in enumerate((0.6, 0.35, 0.1)):                                         # crepidoma
+        parts.append(slab(-W - e, W + e, k * 0.22, (k + 1) * 0.22, -L - e, L + e, C.PLINTH if k % 2 == 0 else C.TRIM))
+    y0 = 0.66
+    parts.append(slab(-1.9, 1.9, y0, y0 + 3.4, -2.6, 2.0, C.WALL))                   # cella
+    parts.append(slab(-0.55, 0.55, y0, y0 + 2.4, 1.99, 2.03, C.DOOR))
+    parts.append(slab(-0.68, 0.68, y0 + 2.4, y0 + 2.55, 1.98, 2.08, C.TRIM))
+    xs = np.linspace(-W + 0.35, W - 0.35, 5)
+    zs = np.linspace(-L + 0.35, L - 0.35, 7)
+    for x in xs:
+        for z in (zs[0], zs[-1]):
+            parts.append(_column(x, y0, y0 + 3.4, z, 0.24))
+    for z in zs[1:-1]:
+        for x in (xs[0], xs[-1]):
+            parts.append(_column(x, y0, y0 + 3.4, z, 0.24))
+    y = y0 + 3.4
+    parts.append(slab(-W + 0.05, W - 0.05, y, y + 0.35, -L + 0.05, L - 0.05, C.TRIM))  # architrave
+    parts.append(slab(-W + 0.08, W - 0.08, y + 0.35, y + 0.75, -L + 0.08, L - 0.08, C.WALL))
+    for x in np.linspace(-W + 0.2, W - 0.2, 9):                                       # triglyphs (front/back)
+        for z in (-L + 0.06, L - 0.06):
+            parts.append(slab(x - 0.09, x + 0.09, y + 0.37, y + 0.73, z - 0.04, z + 0.04, C.TRIM_DARK))
+    for z in np.linspace(-L + 0.2, L - 0.2, 13):
+        for x in (-W + 0.06, W - 0.06):
+            parts.append(slab(x - 0.04, x + 0.04, y + 0.37, y + 0.73, z - 0.09, z + 0.09, C.TRIM_DARK))
+    parts.append(slab(-W - 0.1, W + 0.1, y + 0.75, y + 0.95, -L - 0.1, L + 0.1, C.TRIM))
+    y += 0.95
+    rise = 1.0                                                                        # low gable roof + pediments
+    for sx in (-1, 1):
+        V = [(0, y + rise, -L - 0.15), (0, y + rise, L + 0.15), (sx * (W + 0.25), y - 0.05, L + 0.15), (sx * (W + 0.25), y - 0.05, -L - 0.15)]
+        roof = Mesh(V + [(p[0], p[1] - 0.12, p[2]) for p in V], [(0, 1, 2), (0, 2, 3), (4, 6, 5), (4, 7, 6), (3, 2, 6), (3, 6, 7)], [C.ROOF] * 6)
+        if sx < 0:
+            roof.f = roof.f[:, ::-1]
+        parts.append(roof)
+        for k in range(10):                                                           # tile ribs
+            z = -L + k * 2 * L / 9
+            parts.append(_rod(np.array([0, y + rise + 0.03, z]), np.array([sx * (W + 0.25), y - 0.02, z]), 0.05, C.ROOF_DARK, 4))
+    parts.append(_rod(np.array([0, y + rise + 0.05, -L - 0.15]), np.array([0, y + rise + 0.05, L + 0.15]), 0.08, C.ROOF_DARK, 4))
+    for z in (-L - 0.02, L + 0.02):
+        parts.append(prism([(-W, y), (W, y), (0, y + rise - 0.05)], z - 0.1, z + 0.1, C.TRIM))
+        parts.append(prism([(-W + 0.35, y + 0.08), (W - 0.35, y + 0.08), (0, y + rise - 0.2)], z - 0.13 if z < 0 else z + 0.1,
+                           z - 0.1 if z < 0 else z + 0.13, C.ACCENT))
+        for x in (-1.2, 0.0, 1.1):                                                    # pediment figures
+            parts.append(icosphere(0.16, 1, C.WALL).scale(0.8, 1.5 - abs(x) * 0.4, 0.4).move(x, y + 0.3, z + (0.14 if z > 0 else -0.14)))
+        for x in (-W, 0, W):                                                          # acroteria
+            parts.append(icosphere(0.14, 0, C.FLOWER_YELLOW).scale(1, 1.4, 0.4).move(x, (y + rise + 0.1) if x == 0 else y + 0.1, z))
+    return _lm(parts, [3, 4], "greek", collider={"shape": "mesh"})
+
+
+@asset("colonnade_ruin", "landmark", ["landmark", "antiquity", "ruin"], [{"seed": 1121, "suffix": ""}], name="Säulenruine")
+def colonnade_ruin(rng):
+    parts = [slab(-2.4, 2.4, 0, 0.25, -1.2, 1.2, C.PLINTH), slab(-2.2, 2.2, 0.25, 0.45, -1.0, 1.0, C.TRIM)]
+    heights = (3.6, 2.3, 3.6, 1.1, 3.6)
+    for k, x in enumerate(np.linspace(-1.8, 1.8, 5)):
+        parts.append(_column(x, 0.45, 0.45 + heights[k], 0.0, 0.22) if heights[k] > 3 else
+                     lathe([(0, 0), (0.3, 0), (0.3, 0.06), (0.25, 0.12), (0.23, heights[k]), (0, heights[k])], 10, C.TRIM).move(x, 0.45, 0))
+    parts.append(slab(-2.2, 0.2, 4.05, 4.45, -0.28, 0.28, C.TRIM))                     # remaining architrave
+    parts.append(slab(-2.2, 0.2, 4.45, 4.6, -0.32, 0.32, C.TRIM_DARK))
+    for k in range(4):                                                                # fallen drums and blocks
+        parts.append(cylinder(0.24, 0.24, 0.5, 10, C.TRIM).rot("z", 90).move(rng.uniform(-1.5, 2.0) - 0.25, 0.24, rng.choice([-1, 1]) * rng.uniform(1.4, 2.0)))
+    parts.append(slab(-0.8, 0.8, 0, 0.4, 1.4, 1.75, C.TRIM).rot("y", 12).move(1.2, 0, 0.3))
+    for _ in range(6):
+        parts.append(icosphere(0.18, 1, C.LEAF).scale(1, 0.6, 1).move(rng.uniform(-2.3, 2.3), 0.05, rng.uniform(-1.5, 1.5)))
+    return _lm(parts, [3, 2], "roman")
+
+
+# --------------------------------------------------------------- Mitteleuropa
+@asset("windmill", "landmark", ["landmark", "europe", "mill"], [{"seed": 1130, "suffix": ""}], name="Windmühle")
+def windmill(rng):
+    parts = []
+    parts.append(lathe([(1.45, 0), (1.45, 0.8), (1.25, 1.0)], 8, C.PLINTH, phase=math.pi / 8))
+    body = lathe([(1.25, 0), (0.85, 5.2)], 8, C.WALL, phase=math.pi / 8).move(0, 1.0, 0)
+    parts.append(body)
+    for k, yy in enumerate((2.3, 3.8)):
+        parts.append(cylinder(1.25 - (yy - 1.0) / 5.2 * 0.4 + 0.03, 1.25 - (yy - 1.0) / 5.2 * 0.4 + 0.03, 0.12, 8, C.TRIM, phase=math.pi / 8).move(0, yy, 0))
+    parts.append(slab(-0.4, 0.4, 0.8, 2.6, 1.15, 1.3, C.DOOR))                          # door + window
+    parts.append(slab(-0.48, 0.48, 2.6, 2.72, 1.12, 1.3, C.TRIM))
+    parts.append(slab(-0.25, 0.25, 4.1, 4.6, 0.92, 1.02, C.GLASS))
+    parts.append(slab(-0.32, 0.32, 4.6, 4.68, 0.9, 1.06, C.TRIM))
+    y = 6.2                                                                            # cap
+    parts.append(lathe([(1.0, 0), (1.05, 0.2), (0.85, 0.9), (0.4, 1.5), (0.0, 1.65)], 8, C.ROOF, phase=math.pi / 8).move(0, y, 0))
+    parts.append(cylinder(0.12, 0.12, 0.9, 6, C.TRIM_DARK).rot("x", 90).move(0, y + 0.55, 0.6))
+    hub = np.array([0.0, y + 0.55, 1.5])
+    parts.append(icosphere(0.18, 1, C.TRIM_DARK).move(*hub))
+    for k in range(4):                                                                 # sails with lattice
+        a = math.radians(20 + 90 * k)
+        u = np.array([math.cos(a), math.sin(a), 0.0])
+        v = np.array([-math.sin(a), math.cos(a), 0.0])
+        parts.append(_rod(hub, hub + u * 4.4, 0.07, C.TRIM_DARK, 4))
+        for t in np.linspace(0.8, 4.3, 8):
+            parts.append(_rod(hub + u * t + v * 0.02, hub + u * t + v * 0.75, 0.025, C.TRIM, 4))
+        parts.append(_rod(hub + u * 0.8 + v * 0.75, hub + u * 4.3 + v * 0.75, 0.03, C.TRIM, 4))
+        q = [hub + u * 1.0 + v * 0.08, hub + u * 4.2 + v * 0.08, hub + u * 4.2 + v * 0.72, hub + u * 1.0 + v * 0.72]
+        if k % 2 == 0:
+            V = [tuple(p + np.array([0, 0, 0.04])) for p in q] + [tuple(p + np.array([0, 0, 0.02])) for p in q]
+            parts.append(Mesh(V, [(0, 2, 1), (0, 3, 2), (4, 5, 6), (4, 6, 7)], [C.CREAM] * 4))
+    parts.append(slab(-1.0, 1.0, 1.0, 1.08, 1.25, 1.6, C.WOOD))                         # gallery stub
+    for k in range(3):
+        parts.append(slab(-0.45 + k * 0.45 - 0.2, -0.45 + k * 0.45 + 0.2, 0, 0.35, 1.7, 2.1, C.WOOD_LIGHT))   # sacks / crates
+    return _lm(parts, [2, 2], "timber", collider={"shape": "cylinder", "radius": 1.45, "height": 7.9})
+
+
+@asset("chapel", "landmark", ["landmark", "europe", "church"], [{"seed": 1131, "suffix": ""}], name="Kapelle")
+def chapel(rng):
+    parts = []
+    W, L, H = 1.8, 2.8, 3.6
+    parts.append(slab(-W, W, 0, H, -L, L - 1.0, C.WALL))                                 # nave
+    parts.append(slab(-W - 0.08, W + 0.08, 0, 0.5, -L - 0.08, L - 0.92, C.PLINTH))
+    for z in np.linspace(-L + 0.7, L - 1.8, 3):                                          # arched windows
+        for sx in (-1, 1):
+            w = (z - 0.25, z + 0.25, 1.4, 2.6, True)
+            win = prism([(w[0], w[2]), (w[1], w[2])] + arch_poly(w[0], w[1], w[3], 8)[::-1], -0.03, 0.03, C.GLASS)
+            parts.append(win.rot("y", 90 * sx).move(sx * (W + 0.0), 0, 0))
+    for sx in (-1, 1):                                                                    # buttresses
+        for z in np.linspace(-L, L - 1.0, 4):
+            parts.append(slab(sx * W - 0.15, sx * W + 0.15, 0, 2.6, z - 0.15, z + 0.15, C.PLINTH).move(sx * 0.12, 0, 0))
+    rise = 2.2                                                                            # steep roof
+    for sx in (-1, 1):
+        V = [(0, H + rise, -L - 0.2), (0, H + rise, L - 0.9), (sx * (W + 0.35), H - 0.25, L - 0.9), (sx * (W + 0.35), H - 0.25, -L - 0.2)]
+        roof = Mesh(V + [(p[0], p[1] - 0.14, p[2]) for p in V], [(0, 1, 2), (0, 2, 3), (4, 6, 5), (4, 7, 6), (3, 2, 6), (3, 6, 7)], [C.ROOF] * 6)
+        if sx < 0:
+            roof.f = roof.f[:, ::-1]
+        parts.append(roof)
+        for k in range(7):
+            yy = H - 0.2 + k * rise / 7
+            xx = sx * (W + 0.35) * (1 - k / 7)
+            parts.append(_rod(np.array([xx, yy + 0.02, -L - 0.2]), np.array([xx, yy + 0.02, L - 0.9]), 0.03, C.ROOF_DARK, 4))
+    parts.append(prism([(-W, H), (W, H), (0, H + rise - 0.1)], -L - 0.05, -L + 0.1, C.WALL))
+    parts.append(cylinder(0.45, 0.45, 0.06, 12, C.ACCENT).rot("x", 90).move(0, H + 0.7, -L - 0.08))
+    for k in range(6):
+        a = math.pi * k / 3
+        parts.append(_rod(np.array([0, H + 0.7, -L - 0.12]), np.array([math.cos(a) * 0.43, H + 0.7 + math.sin(a) * 0.43, -L - 0.12]), 0.025, C.TRIM, 4))
+    # bell tower at the entrance (+Z)
+    T = 1.1
+    tz = L - 0.2
+    parts.append(slab(-T, T, 0, 6.6, tz - T, tz + T, C.WALL))
+    parts.append(slab(-T - 0.08, T + 0.08, 0, 0.5, tz - T - 0.08, tz + T + 0.08, C.PLINTH))
+    for yy in (3.4, 6.6):
+        parts.append(slab(-T - 0.06, T + 0.06, yy - 0.12, yy, tz - T - 0.06, tz + T + 0.06, C.TRIM))
+    door = (-0.5, 0.5, 0.0, 1.9, True)
+    parts.append(fill(door, tz + T - 0.02, tz + T + 0.03, C.DOOR))
+    parts += arch_band(door, 0.0, 0.12, tz + T + 0.04, 0.05, C.TRIM, seg=10)
+    for face in range(4):                                                                 # belfry openings
+        o = (-0.35, 0.35, 4.8, 5.8, True)
+        m = fill(o, -T - 0.02, -T + 0.05, C.TRIM_DARK).move(0, 0, 0)
+        parts.append(m.rot("y", 90 * face).move(0, 0, tz))
+    parts.append(lathe([(0.12, 0), (0.42, 0.55), (0.0, 0.62)], 8, C.METAL).move(0, 5.0, tz))   # bell
+    parts.append(lathe([(1.45, 0), (0.0, 3.6)], 4, C.ROOF, phase=math.pi / 4).move(0, 6.6, tz))  # spire
+    parts.append(slab(-0.03, 0.03, 10.1, 11.0, -0.03, 0.03, C.FLOWER_YELLOW).move(0, 0, tz))
+    parts.append(slab(-0.2, 0.2, 10.62, 10.68, -0.03, 0.03, C.FLOWER_YELLOW).move(0, 0, tz))
+    parts.append(icosphere(0.09, 1, C.FLOWER_YELLOW).move(0, 10.3, tz))
+    return _lm(parts, [2, 3], "stone", collider={"shape": "mesh"})
+
+
+@asset("watchtower", "landmark", ["landmark", "europe", "tower", "wood"], [{"seed": 1132, "suffix": ""}], name="Wachturm")
+def watchtower(rng):
+    parts = []
+    legs = [(-0.8, -0.8), (0.8, -0.8), (0.8, 0.8), (-0.8, 0.8)]
+    for x, z in legs:
+        parts.append(pole(x * 1.15, 0, z * 1.15, x * 0.85, 4.6, z * 0.85, 0.11, C.WOOD, 6))
+        parts.append(slab(x * 1.15 - 0.18, x * 1.15 + 0.18, 0, 0.2, z * 1.15 - 0.18, z * 1.15 + 0.18, C.STONE))
+    for k, (a, b) in enumerate(zip(legs, legs[1:] + legs[:1])):                          # cross bracing
+        for y0, y1 in ((0.4, 2.3), (2.3, 4.2)):
+            f0, f1 = 1.15 - 0.3 * y0 / 4.6, 1.15 - 0.3 * y1 / 4.6
+            parts.append(pole(a[0] * f0, y0, a[1] * f0, b[0] * f1, y1, b[1] * f1, 0.05, C.WOOD_LIGHT, 5))
+            parts.append(pole(b[0] * f0, y0, b[1] * f0, a[0] * f1, y1, a[1] * f1, 0.05, C.WOOD_LIGHT, 5))
+    parts.append(slab(-1.2, 1.2, 4.5, 4.7, -1.2, 1.2, C.WOOD))
+    for k in range(9):
+        x = -1.15 + k * 0.29
+        for face in range(4):
+            parts.append(slab(x - 0.06, x + 0.06, 4.7, 5.6, -1.2, -1.1, C.WOOD_LIGHT if k % 2 else C.WOOD).rot("y", 90 * face))
+    for x, z in legs:
+        parts.append(cylinder(0.07, 0.07, 2.0, 5, C.WOOD).move(x * 1.3, 4.7, z * 1.3))
+    parts.append(lathe([(1.7, 0), (0.0, 1.3)], 4, C.ROOF, phase=math.pi / 4).move(0, 6.7, 0))
+    parts.append(lathe([(1.68, 0), (1.68, 0.1), (0.0, 0.1)], 4, C.ROOF_DARK, phase=math.pi / 4).move(0, 6.6, 0))
+    for k in range(12):                                                                   # ladder
+        parts.append(slab(-0.25, 0.25, 0.3 + k * 0.36, 0.34 + k * 0.36, 1.25 - k * 0.012, 1.3 - k * 0.012, C.WOOD_LIGHT))
+    for sx in (-1, 1):
+        parts.append(pole(sx * 0.27, 0, 1.38, sx * 0.27, 4.6, 1.12, 0.035, C.WOOD, 5))
+    parts.append(slab(-0.02, 0.02, 7.9, 8.8, -0.02, 0.02, C.TRIM_DARK))                    # banner
+    parts.append(slab(0.02, 0.62, 8.4, 8.78, -0.01, 0.01, C.RED))
+    return _lm(parts, [2, 2], "timber")
+
+
+@asset("lighthouse", "landmark", ["landmark", "coast", "tower"], [{"seed": 1133, "suffix": ""}], name="Leuchtturm")
+def lighthouse(rng):
+    parts = [lathe([(1.7, 0), (1.7, 0.6), (1.4, 0.8), (0.0, 0.8)], 10, C.STONE)]
+    for k in range(5):                                                                    # striped tower
+        y0 = 0.8 + k * 1.6
+        r0, r1 = 1.25 - k * 0.12, 1.25 - (k + 1) * 0.12
+        parts.append(lathe([(r0, 0), (r1, 1.6)], 12, C.RED if k % 2 else C.CREAM).move(0, y0, 0))
+    parts.append(slab(-0.4, 0.4, 0.8, 2.6, 1.15, 1.32, C.DOOR))
+    for k, yy in enumerate((3.4, 5.6, 7.4)):
+        a = math.radians(70 * k)
+        parts.append(slab(-0.15, 0.15, yy, yy + 0.5, -0.05, 0.05, C.GLASS)
+                     .move(0, 0, 1.08 - k * 0.2).rot("y", math.degrees(a)))
+    y = 8.8
+    parts.append(lathe([(0.65, 0), (1.25, 0.35), (1.25, 0.5), (0, 0.5)], 12, C.STONE_LIGHT).move(0, y, 0))
+    for k in range(16):                                                                   # gallery railing
+        a = 2 * math.pi * k / 16
+        parts.append(cylinder(0.025, 0.025, 0.7, 4, C.METAL).move(math.cos(a) * 1.18, y + 0.5, math.sin(a) * 1.18))
+    parts.append(lathe([(1.2, 0), (1.2, 0.05), (0.0, 0.05)], 16, C.METAL).move(0, y + 1.15, 0))
+    parts.append(lathe([(1.18, 0), (1.18, 0.05)], 16, C.METAL).move(0, y + 1.17, 0))
+    parts.append(cylinder(0.72, 0.72, 0.35, 10, C.RED).move(0, y + 0.5, 0))
+    parts.append(cylinder(0.65, 0.65, 1.1, 10, C.LAMP).move(0, y + 0.85, 0))               # lantern room (glows)
+    for k in range(10):
+        a = 2 * math.pi * k / 10
+        parts.append(cylinder(0.03, 0.03, 1.1, 4, C.METAL).move(math.cos(a) * 0.66, y + 0.85, math.sin(a) * 0.66))
+    parts.append(lathe([(0.78, 0), (0.6, 0.35), (0.2, 0.65), (0.0, 0.7)], 10, C.RED).move(0, y + 1.95, 0))
+    parts.append(cylinder(0.04, 0.0, 0.5, 4, C.METAL).move(0, y + 2.65, 0))
+    return _lm(parts, [2, 2], "white", collider={"shape": "cylinder", "radius": 1.7, "height": 12.0})
+
+
+@asset("factory_chimney", "landmark", ["landmark", "industry", "chimney"], [{"seed": 1134, "suffix": ""}], name="Fabrikschlot")
+def factory_chimney(rng):
+    parts = [slab(-1.1, 1.1, 0, 2.2, -1.1, 1.1, C.WALL), slab(-1.2, 1.2, 0, 0.5, -1.2, 1.2, C.PLINTH)]
+    parts.append(slab(-1.2, 1.2, 2.2, 2.45, -1.2, 1.2, C.TRIM))
+    door = (-0.4, 0.4, 0.0, 1.4, "seg")
+    parts.append(fill(door, 1.09, 1.13, C.METAL))
+    parts += arch_band(door, 0.0, 0.14, 1.12, 0.05, C.WALL, C.TRIM, 8)
+    parts.append(lathe([(0.85, 0), (0.48, 11.0)], 10, C.WALL).move(0, 2.45, 0))
+    for k in range(5):                                                                    # light bands + iron rings
+        yy = 4.0 + k * 1.9
+        r = 0.85 - (yy - 2.45) / 11.0 * 0.37
+        parts.append(cylinder(r + 0.03, r + 0.03, 0.18, 10, C.TRIM if k % 2 == 0 else C.METAL).move(0, yy, 0))
+    parts.append(lathe([(0.5, 0), (0.62, 0.3), (0.62, 0.55), (0.45, 0.6), (0.42, 0.6)], 10, C.TRIM).move(0, 13.4, 0))
+    parts.append(cylinder(0.42, 0.42, 0.02, 10, C.SOIL_DARK).move(0, 13.95, 0))
+    for k in range(12):                                                                   # ladder rungs
+        parts.append(slab(-0.12, 0.12, 2.8 + k * 0.85, 2.83 + k * 0.85, 0.8 - k * 0.026, 0.85 - k * 0.026, C.METAL))
+    return _lm(parts, [1, 1], "brick", collider={"shape": "cylinder", "radius": 1.2, "height": 14.0})
+
+
+# ------------------------------------------------------------- Steppe, Tropen
+@asset("yurt", "landmark", ["landmark", "steppe", "tent"], [{"seed": 1140, "suffix": ""}], name="Jurte")
+def yurt(rng):
+    parts = []
+    R = 2.0
+    parts.append(lathe([(R, 0), (R, 1.5), (R + 0.05, 1.55), (0.45, 2.7), (0.45, 2.75), (0.0, 2.75)], 16, C.CREAM))
+    for yy in (0.25, 1.25):                                                               # felt bands
+        parts.append(cylinder(R + 0.02, R + 0.02, 0.12, 16, C.ACCENT).move(0, yy, 0))
+    for k in range(16):                                                                   # roof ropes
+        a = 2 * math.pi * (k + 0.5) / 16
+        parts.append(_rod(np.array([math.cos(a) * (R + 0.07), 1.55, math.sin(a) * (R + 0.07)]),
+                          np.array([math.cos(a) * 0.5, 2.72, math.sin(a) * 0.5]), 0.018, C.ACCENT_DARK, 4))
+    for k in range(8):                                                                    # lattice bands around
+        a = 2 * math.pi * k / 8
+        p = np.array([math.cos(a) * (R + 0.03), 0.0, math.sin(a) * (R + 0.03)])
+        parts.append(_rod(p + np.array([0, 0.4, 0]), p + np.array([0, 1.2, 0]), 0.02, C.ACCENT_DARK, 4))
+    parts.append(cylinder(0.48, 0.48, 0.2, 10, C.ACCENT).move(0, 2.7, 0))                 # crown
+    parts.append(cylinder(0.06, 0.06, 0.6, 5, C.METAL).move(0.2, 2.7, 0.1))               # stove pipe
+    parts.append(slab(-0.45, 0.45, 0, 1.45, R - 0.08, R + 0.06, C.ACCENT))                 # painted door
+    parts.append(slab(-0.38, 0.38, 0.08, 1.35, R + 0.05, R + 0.08, C.ACCENT_DARK))
+    parts.append(slab(-0.55, 0.55, 1.45, 1.6, R - 0.05, R + 0.1, C.ACCENT))
+    for k in range(3):
+        parts.append(slab(-0.25, 0.25, 0.35 + k * 0.35, 0.4 + k * 0.35, R + 0.08, R + 0.1, C.FLOWER_YELLOW))
+    return _lm(parts, [2, 2], "tropic", collider={"shape": "cylinder", "radius": R, "height": 2.9})
+
+
+@asset("tipi", "landmark", ["landmark", "prairie", "tent"], [{"seed": 1141, "suffix": ""}], name="Tipi")
+def tipi(rng):
+    parts = []
+    H, R = 4.0, 1.5
+    parts.append(lathe([(R, 0), (0.18, H - 0.6), (0.0, H - 0.55)], 12, C.CREAM))
+    for k, yy in enumerate((0.3, 0.55, 2.3)):
+        r = R * (1 - yy / (H - 0.6)) + 0.01
+        parts.append(lathe([(r, 0), (r - 0.06, 0.18)], 12, (C.ACCENT, C.ACCENT_DARK, C.ACCENT)[k]).move(0, yy, 0))
+    for k in range(6):                                                                    # painted triangles
+        a = 2 * math.pi * k / 6
+        y0 = 0.75
+        r = R * (1 - (y0 + 0.2) / (H - 0.6)) + 0.03
+        parts.append(prism([(-0.16, 0), (0.16, 0), (0, 0.4)], -0.01, 0.01, C.ACCENT_DARK)
+                     .rot("y", -math.degrees(a) + 90).move(math.cos(a) * r, y0, math.sin(a) * r))
+    for k in range(9):                                                                    # poles through the top
+        a = 2 * math.pi * k / 9 + 0.2
+        parts.append(_rod(np.array([math.cos(a) * R * 0.95, 0, math.sin(a) * R * 0.95]),
+                          np.array([-math.cos(a) * 0.35, H + 0.6, -math.sin(a) * 0.35]), 0.03, C.WOOD, 4))
+    parts.append(prism([(-0.35, 0), (0.35, 0), (0, 1.1)], R * 0.78 - 0.01, R * 0.78 + 0.05, C.TRIM_DARK).rot("x", -21))
+    return _lm(parts, [2, 2], "log", collider={"shape": "cylinder", "radius": R, "height": H})
+
+
+@asset("round_hut", "landmark", ["landmark", "africa", "tropics", "hut"], [{"seed": 1142, "suffix": ""}], name="Rundhütte")
+def round_hut(rng):
+    parts = []
+    R = 1.5
+    parts.append(lathe([(R + 0.1, 0), (R + 0.1, 0.25), (R, 0.3), (R - 0.03, 2.0), (0, 2.0)], 14, C.DIRT))
+    parts.append(cylinder(R + 0.01, R + 0.01, 0.2, 14, C.DIRT_DARK).move(0, 0.3, 0))
+    for k in range(14):                                                                   # painted pattern
+        a = 2 * math.pi * k / 14
+        parts.append(prism([(-0.12, 0), (0.12, 0), (0, 0.22)], -0.01, 0.01, C.SOIL_DARK if k % 2 else C.CREAM)
+                     .rot("y", -math.degrees(a) + 90).move(math.cos(a) * (R + 0.005), 0.55, math.sin(a) * (R + 0.005)))
+    door = (-0.38, 0.38, 0.0, 1.3, True)
+    parts.append(fill(door, R - 0.06, R + 0.03, C.TRIM_DARK))
+    parts += arch_band(door, 0.0, 0.08, R + 0.04, 0.04, C.SOIL_DARK, seg=8)
+    roof = lathe([(R + 0.55, 0), (R + 0.5, 0.18), (0.25, 2.1), (0.0, 2.3)], 14, C.ROOF).move(0, 1.85, 0)
+    parts.append(roof)
+    for k in range(4):                                                                    # thatch layers
+        r = R + 0.55 - k * 0.42
+        yy = 1.85 + k * 0.5
+        parts.append(lathe([(r + 0.04, 0), (r - 0.2, 0.22)], 14, C.ROOF_DARK).move(0, yy, 0))
+    parts.append(cylinder(0.12, 0.0, 0.45, 6, C.TRIM).move(0, 4.1, 0))
+    for k in range(3):
+        a = rng.uniform(0, 2 * math.pi)
+        parts.append(lathe([(0.0, 0), (0.16, 0.05), (0.2, 0.25), (0.1, 0.42), (0.12, 0.48), (0.0, 0.48)], 7, C.ROOF_DARK)
+                     .move(math.cos(a) * (R + 0.5), 0, math.sin(a) * (R + 0.5)))
+    return _lm(parts, [2, 2], "tropic", collider={"shape": "cylinder", "radius": R + 0.5, "height": 4.5})
+
+
+@asset("stilt_hut", "landmark", ["landmark", "tropics", "hut", "water"], [{"seed": 1143, "suffix": ""}], name="Pfahlhütte")
+def stilt_hut(rng):
+    parts, det = [], []
+    for x in (-1.4, 0, 1.4):
+        for z in (-1.4, 0, 1.4):
+            parts.append(pole(x, -1.0, z, x, 1.6, z, 0.09, C.TRIM, 6))
+    parts.append(slab(-1.7, 1.7, 1.5, 1.65, -1.7, 2.6, C.WALL_DARK))                      # deck
+    for k in range(18):
+        x = -1.65 + k * 0.194
+        parts.append(slab(x, x + 0.17, 1.65, 1.69, -1.7, 2.6, C.WALL if k % 2 else C.WALL_DARK))
+    for xx in np.arange(-1.35, 1.4, 0.09):                                                # bamboo walls
+        for z in (-1.35, 1.35):
+            parts.append(cylinder(0.042, 0.042, 2.1, 5, C.WALL).move(xx, 1.69, z))
+    for zz in np.arange(-1.35, 1.4, 0.09):
+        for x in (-1.35, 1.35):
+            if x > 0 and -0.4 < zz < 0.4:
+                continue
+            parts.append(cylinder(0.042, 0.042, 2.1, 5, C.WALL).move(x, 1.69, zz))
+    parts.append(slab(-0.45, 0.45, 1.69, 3.5, 1.3, 1.4, C.TRIM_DARK))                    # door opening (front)
+    parts = [p for p in parts if not (len(p.v) and abs(p.v[:, 2].mean() - 1.35) < 0.01 and abs(p.v[:, 0].mean()) < 0.42)] + \
+        [slab(-0.45, 0.45, 1.69, 3.5, 1.3, 1.34, C.TRIM_DARK)]
+    body, d = _curved_roof(1.75, 1.0, 3.8, "thatch")
+    parts.append(body); det.append(d)
+    for x in (-1.6, 1.6):                                                                 # railing on the front deck
+        parts.append(pole(x, 1.69, 1.5, x, 2.5, 1.5, 0.04, C.TRIM, 5))
+        parts.append(pole(x, 1.69, 2.55, x, 2.5, 2.55, 0.04, C.TRIM, 5))
+        parts.append(pole(x, 2.45, 1.5, x, 2.45, 2.55, 0.035, C.WALL, 5))
+    parts.append(pole(-1.6, 2.45, 2.55, 1.6, 2.45, 2.55, 0.035, C.WALL, 5))
+    for k in range(6):                                                                    # ladder down
+        parts.append(pole(-0.4, 1.45 - k * 0.3, 2.65 + k * 0.08, 0.4, 1.45 - k * 0.3, 2.65 + k * 0.08, 0.03, C.TRIM, 5))
+    for sx in (-1, 1):
+        parts.append(pole(sx * 0.4, 1.6, 2.6, sx * 0.4, -1.0, 3.1, 0.035, C.TRIM_DARK, 5))
+    parts.append(lathe([(0.0, 0), (0.25, 0.05), (0.3, 0.2), (0.0, 0.2)], 8, C.WALL_DARK).move(1.0, 1.69, 2.1))   # basket
+    for q in range(3):
+        parts.append(icosphere(0.07, 0, (C.FLOWER_YELLOW, C.ACCENT, C.LEAF_LIGHT)[q]).move(0.95 + q * 0.06, 1.9, 2.1))
+    return _lm(parts, [2, 2], "tropic", det, {"shape": "mesh"})
+
+
+@asset("igloo", "landmark", ["landmark", "arctic", "snow"], [{"seed": 1144, "suffix": ""}], name="Iglu")
+def igloo(rng):
+    parts = []
+    R = 1.6
+    rows = 7
+    for k in range(rows):                                                                 # spiral of snow blocks
+        a0, a1 = (math.pi / 2) * k / rows, (math.pi / 2) * (k + 1) / rows
+        y0, y1 = R * math.sin(a0), R * math.sin(a1)
+        r0, r1 = R * math.cos(a0), R * math.cos(a1)
+        n = max(3, int(2 * math.pi * r0 / 0.55))
+        for b in range(n):
+            t0 = 2 * math.pi * (b + 0.5 * (k % 2)) / n
+            t1 = 2 * math.pi * (b + 1 + 0.5 * (k % 2)) / n - 0.04
+            pts = []
+            for (r, y) in ((r0, y0 + 0.015), (r1, y1 - 0.015)):
+                for t in (t0 + 0.02, t1):
+                    pts.append((math.cos(t) * r, y, math.sin(t) * r))
+            inner = [(p[0] * 0.85, p[1], p[2] * 0.85) for p in pts]
+            V = pts + inner
+            F = [(0, 2, 1), (1, 2, 3), (4, 5, 6), (5, 7, 6), (0, 1, 5), (0, 5, 4), (2, 6, 7), (2, 7, 3), (0, 4, 6), (0, 6, 2), (1, 3, 7), (1, 7, 5)]
+            m = Mesh(V, F, [C.SNOW if (b + k) % 3 else C.ICE] * 12)
+            if m.volume() < 0:
+                m.f = m.f[:, ::-1]
+            parts.append(m)
+    parts.append(icosphere(0.22, 1, C.SNOW).scale(1, 0.4, 1).move(0, R - 0.02, 0))
+    parts.append(lathe([(R * 0.98, 0), (R * 0.98, 0.02), (0, 0.02)], 14, C.ICE_DARK))
+    tunnel = []                                                                           # entrance tunnel
+    for k in range(5):
+        a0, a1 = math.pi * k / 5, math.pi * (k + 1) / 5
+        tunnel.append(slab(-0.08, 0.08, 0, 0.18, 0, 1.0, C.SNOW if k % 2 else C.ICE)
+                      .move(0, 0, 0).rot("z", 90 - math.degrees((a0 + a1) / 2)).move(math.cos((a0 + a1) / 2) * 0.6, math.sin((a0 + a1) / 2) * 0.6, R - 0.2))
+    parts += tunnel
+    parts.append(slab(-0.4, 0.4, 0, 0.75, R + 0.75, R + 0.8, C.TRIM_DARK))
+    parts.append(slab(-0.02, 0.02, 0.0, 1.6, R + 1.3, R + 1.34, C.WOOD))                  # spear + fish
+    return _lm(parts, [2, 2], "log", collider={"shape": "cylinder", "radius": R, "height": R})

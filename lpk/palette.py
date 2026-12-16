@@ -23,7 +23,9 @@ NAMES = ["bark", "wood_light", "wood", "leaf_dark", "leaf", "leaf_light", "stone
          # 31+: biome props
          "cactus", "cactus_dark", "coral", "coral_light", "kelp", "lava", "ice", "ice_dark",
          # 39+: buildings
-         "wall", "wall_dark", "trim", "trim_dark", "roof", "roof_dark", "glass", "door", "plinth", "lamp"]
+         "wall", "wall_dark", "trim", "trim_dark", "roof", "roof_dark", "glass", "door", "plinth", "lamp",
+         # 49+: world building styles (tiles, lacquer, cloth, paper)
+         "accent", "accent_dark", "cloth", "paper"]
 C = type("C", (), {n.upper(): i for i, n in enumerate(NAMES)})
 
 EMISSIVE = {C.FIRE, C.FIRE_CORE, C.LAVA, C.LAMP}
@@ -43,6 +45,7 @@ COLORWAYS = {
         "wall": "#efe2c4", "wall_dark": "#dccca8", "trim": "#5e3f2b", "trim_dark": "#47301f",
         "roof": "#b5543a", "roof_dark": "#94412d", "glass": "#3f5f7a", "door": "#7a4f30",
         "plinth": "#8f8a80", "lamp": "#ffcf6a",
+        "accent": "#3f8fa0", "accent_dark": "#2f6a7a", "cloth": "#b84a4a", "paper": "#f3ead6",
     },
     "autumn": {
         "leaf_dark": "#2f5240", "leaf": "#d0702a", "leaf_light": "#e8b23a", "grass": "#9a9a4a",
@@ -61,20 +64,88 @@ COLORWAYS = {
 
 # Building styles: palette sets for building pieces (same idea as biomes, own namespace).
 STYLES = {
-    "timber": {"letter": "t", "name": "Fachwerk", "family": "timber", "colors": {}},
-    "stone": {"letter": "s", "name": "Stein", "family": "masonry", "colors": {
+    # roof: hip (Walmdach), curved (geschwungen, Ostasien), flatc (Flachdach mit Zinnen),
+    #       flat (Flachdach mit Attika), thatch (Strohdach, steil)
+    "timber": {"letter": "t", "name": "Fachwerk", "family": "timber", "roof": "hip", "region": "Mitteleuropa",
+               "epoch": "Mittelalter", "colors": {}},
+    "stone": {"letter": "s", "name": "Stein", "family": "masonry", "roof": "hip", "region": "Mitteleuropa",
+              "epoch": "Mittelalter", "colors": {
         "wall": "#a9a69e", "wall_dark": "#8f8c85", "trim": "#6f6c66", "trim_dark": "#55534e",
         "roof": "#5f6b78", "roof_dark": "#4d5763", "door": "#5a3e2a", "plinth": "#76736c"}},
-    "adobe": {"letter": "a", "name": "Lehm", "family": "plaster", "colors": {
+    "adobe": {"letter": "a", "name": "Lehm", "family": "plaster", "roof": "hip", "region": "Südwesten",
+              "epoch": "Mittelalter", "colors": {
         "wall": "#d9a66f", "wall_dark": "#c4915c", "trim": "#9a6b3f", "trim_dark": "#7f5632",
         "roof": "#c9774a", "roof_dark": "#a96039", "door": "#5f9aa8", "plinth": "#b3804f",
         "glass": "#2f4f5f"}},
-    "white": {"letter": "w", "name": "Mediterran", "family": "plaster", "colors": {
+    "white": {"letter": "w", "name": "Mediterran", "family": "plaster", "roof": "hip", "region": "Mittelmeer",
+              "epoch": "Mittelalter", "colors": {
         "wall": "#f4f1ea", "wall_dark": "#e2ddd2", "trim": "#3f78b5", "trim_dark": "#2f5f94",
         "roof": "#c96a42", "roof_dark": "#a9553a", "door": "#3f78b5", "plinth": "#d9d3c6"}},
-    "log": {"letter": "l", "name": "Holzhütte", "family": "log", "colors": {
+    "log": {"letter": "l", "name": "Holzhütte", "family": "log", "roof": "hip", "region": "Norden",
+            "epoch": "Mittelalter", "colors": {
         "wall": "#9a6b3f", "wall_dark": "#7f5632", "trim": "#5b3d2b", "trim_dark": "#47301f",
         "roof": "#4f5f4a", "roof_dark": "#3f4d3b", "door": "#5b3d2b", "plinth": "#7a756c"}},
+    # --- Orient
+    "orient": {"letter": "o", "name": "Orient", "family": "oriental", "roof": "flatc", "region": "Orient",
+               "epoch": "Mittelalter", "colors": {
+        "wall": "#e6cf9f", "wall_dark": "#d2b886", "trim": "#7a5434", "trim_dark": "#5a3c24",
+        "roof": "#d8bd8a", "roof_dark": "#c4a674", "door": "#3f6f8a", "plinth": "#c9ad7c",
+        "accent": "#2f9aa8", "accent_dark": "#1f6f8f", "cloth": "#b8403a", "glass": "#2f4a5a"}},
+    "kasbah": {"letter": "k", "name": "Kasbah", "family": "oriental", "roof": "flatc", "region": "Orient",
+               "epoch": "Mittelalter", "colors": {
+        "wall": "#c9764a", "wall_dark": "#b0623c", "trim": "#5a3a26", "trim_dark": "#42291a",
+        "roof": "#bf6c42", "roof_dark": "#a85c37", "door": "#2f7a5a", "plinth": "#a8603a",
+        "accent": "#2f8a5f", "accent_dark": "#1f6a48", "cloth": "#e0b040", "glass": "#2f4a4a"}},
+    # --- Ostasien
+    "japan": {"letter": "j", "name": "Japan", "family": "asian", "roof": "curved", "region": "Ostasien",
+              "epoch": "Edo", "colors": {
+        "wall": "#f1ece0", "wall_dark": "#ded6c4", "trim": "#4a342a", "trim_dark": "#33241d",
+        "roof": "#5a626b", "roof_dark": "#454b53", "door": "#f3ead6", "plinth": "#9a968c",
+        "accent": "#b8443a", "accent_dark": "#8f3029", "cloth": "#2f3f6a", "paper": "#f6efdc"}},
+    "china": {"letter": "c", "name": "China", "family": "asian", "roof": "curved", "region": "Ostasien",
+              "epoch": "Ming", "colors": {
+        "wall": "#ead9bf", "wall_dark": "#d6c2a2", "trim": "#a8322d", "trim_dark": "#7f2420",
+        "roof": "#3f7a5a", "roof_dark": "#2f5f45", "door": "#a8322d", "plinth": "#8f8a82",
+        "accent": "#d9a53a", "accent_dark": "#b0802a", "cloth": "#c8302a", "paper": "#f2e2c0"}},
+    # --- Antike
+    "roman": {"letter": "r", "name": "Römisch", "family": "classical", "roof": "hip", "region": "Mittelmeer",
+              "epoch": "Antike", "colors": {
+        "wall": "#ece4d4", "wall_dark": "#d9cfbb", "trim": "#d2c6ae", "trim_dark": "#b3a68c",
+        "roof": "#c4673f", "roof_dark": "#a4532f", "door": "#6f4a2a", "plinth": "#c2b8a4",
+        "accent": "#a8322d", "accent_dark": "#7f2420", "cloth": "#a8322d"}},
+    "greek": {"letter": "g", "name": "Griechisch", "family": "classical", "roof": "hip", "region": "Mittelmeer",
+              "epoch": "Antike", "colors": {
+        "wall": "#f5f2ea", "wall_dark": "#e4dfd2", "trim": "#e9e4d8", "trim_dark": "#c9c2b2",
+        "roof": "#c97a4a", "roof_dark": "#a9603a", "door": "#3f5f8a", "plinth": "#d4cdbd",
+        "accent": "#3f6fa8", "accent_dark": "#2f548a", "cloth": "#3f6fa8"}},
+    # --- Industrialisierung
+    "brick": {"letter": "b", "name": "Backstein", "family": "brick", "roof": "hip", "region": "Mitteleuropa",
+              "epoch": "Gründerzeit", "colors": {
+        "wall": "#a8513a", "wall_dark": "#c9bba6", "trim": "#dcd3c2", "trim_dark": "#b9ae9a",
+        "roof": "#4f5560", "roof_dark": "#3f444d", "door": "#2f4a3a", "plinth": "#8a857c",
+        "accent": "#2f4a3a", "accent_dark": "#223629", "cloth": "#2f4a3a", "paper": "#f2ead8"}},
+    "clinker": {"letter": "y", "name": "Klinker gelb", "family": "brick", "roof": "hip", "region": "Mitteleuropa",
+                "epoch": "Gründerzeit", "colors": {
+        "wall": "#d6b46e", "wall_dark": "#efe4cc", "trim": "#8a3f2d", "trim_dark": "#6f3123",
+        "roof": "#5a5f66", "roof_dark": "#474b52", "door": "#5a2f2a", "plinth": "#8a857c",
+        "accent": "#5a2f2a", "accent_dark": "#401f1b", "cloth": "#3f5f8a"}},
+    # --- Moderne
+    "modern": {"letter": "n", "name": "Modern", "family": "modern", "roof": "flat", "region": "überall",
+               "epoch": "Moderne", "colors": {
+        "wall": "#f1f0ec", "wall_dark": "#d8d7d2", "trim": "#3b3f45", "trim_dark": "#2a2d31",
+        "roof": "#a7a59e", "roof_dark": "#8f8d87", "door": "#3b3f45", "plinth": "#5a5d62",
+        "glass": "#5a7c93", "accent": "#e08a3a", "accent_dark": "#b86a2a", "cloth": "#e08a3a"}},
+    "concrete": {"letter": "u", "name": "Beton", "family": "modern", "roof": "flat", "region": "überall",
+                 "epoch": "Moderne", "colors": {
+        "wall": "#b7b5ae", "wall_dark": "#9e9c95", "trim": "#5b4a3a", "trim_dark": "#43362a",
+        "roof": "#8f8d87", "roof_dark": "#7a7872", "door": "#7a5a3a", "plinth": "#6f6d68",
+        "glass": "#4f6b7a", "accent": "#3f8f6a", "accent_dark": "#2f6f52", "cloth": "#3f8f6a"}},
+    # --- Tropen
+    "tropic": {"letter": "p", "name": "Tropen", "family": "bamboo", "roof": "thatch", "region": "Tropen",
+               "epoch": "zeitlos", "colors": {
+        "wall": "#c9ae68", "wall_dark": "#a88f50", "trim": "#7a5a32", "trim_dark": "#5a4024",
+        "roof": "#b8964f", "roof_dark": "#987a3c", "door": "#a88f50", "plinth": "#7a6a52",
+        "accent": "#c8502a", "accent_dark": "#a03f22", "cloth": "#2f8a8f", "paper": "#e6d6a8"}},
 }
 
 # Liquid material per biome (the "water" material of water tiles).

@@ -267,6 +267,7 @@ def resolve_buildings(bgrid, tgrid, catalog):
         return []
     styles = {v["letter"]: k for k, v in catalog["styles"].items()}
     fam_of = {k: v["family"] for k, v in catalog["styles"].items()}
+    prof_of = {k: v.get("roof", "hip") for k, v in catalog["styles"].items()}
     conv = catalog["building"]["conventions"]
     SH, TS = conv["storey_height"], catalog["terrain"]["conventions"]["tile_size"]
     LH = catalog["terrain"]["conventions"]["level_height"]
@@ -285,6 +286,10 @@ def resolve_buildings(bgrid, tgrid, catalog):
     def intact(i, j):
         c = bld(i, j)
         return c[1] if c and "x" not in c[3] else 0
+
+    def profile(i, j):
+        c = bld(i, j)
+        return prof_of[styles[c[2]]] if c else None
 
     def any_storeys(i, j):
         c = bld(i, j)
@@ -378,16 +383,20 @@ def resolve_buildings(bgrid, tgrid, catalog):
                     for sgn in (-1, 1):
                         pillars.setdefault((2 * i + dx + sgn * tx, 2 * j + dz + sgn * tz, k), (style, y0, fam))
             m = 0
+            prof = prof_of[style]
             for bit, (dx, dz) in enumerate(NB8):
-                if intact(i + dx, j + dz) >= n:
+                if intact(i + dx, j + dz) >= n and profile(i + dx, j + dz) == prof:
                     m |= 1 << bit
             rid, rr = roof_table[str(m)]
+            if prof != "hip":
+                rid = f"roof_{prof}_{rid[5:]}"
             add(rid, (cx, y0 + n * SH + roof_y, cz), rr, style, (i, j))
             for si, d in enumerate(ORDER):                       # dormers on long straight eaves
                 dx, dz = DIRS[d]
                 tx, tz = -dz, dx
-                if (intact(i + dx, j + dz) < n and intact(i + tx, j + tz) >= n and intact(i - tx, j - tz) >= n
-                        and intact(i - dx, j - dz) >= n and (i * 5 + j * 3 + si) % 3 == 0):
+                same = lambda a, b: intact(a, b) >= n and profile(a, b) == prof
+                if prof == "hip" and (not same(i + dx, j + dz) and same(i + tx, j + tz) and same(i - tx, j - tz)
+                                      and same(i - dx, j - dz) and (i * 5 + j * 3 + si) % 3 == 0):
                     add("dormer", (cx + dx * TS / 2, y0 + n * SH + roof_y, cz + dz * TS / 2), EDGE_ROT[d], style, (i, j))
     for (vx, vz, k), (style, y0, fam) in sorted(pillars.items()):
         if k < 0:
@@ -409,7 +418,7 @@ def random_buildings(rng, grid):
     b = [["."] * W for _ in range(H)]
     for _ in range(rng.randint(1, 4)):
         cx, cy = rng.randrange(W), rng.randrange(H)
-        n, st = rng.randint(1, 3), rng.choice("tsawl")
+        n, st = rng.randint(1, 3), rng.choice("tsawlokjcrgbynup")
         ruin = "x" if rng.random() < 0.25 else ""
         for _ in range(rng.randint(1, 6)):
             if grid[cy][cx][1] == ".":

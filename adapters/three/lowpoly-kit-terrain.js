@@ -130,6 +130,7 @@ export function resolveBuildings(bgrid, tgrid, catalog) {
   if (!bgrid) return [];
   const styles = Object.fromEntries(Object.entries(catalog.styles).map(([k, v]) => [v.letter, k]));
   const famOf = Object.fromEntries(Object.entries(catalog.styles).map(([k, v]) => [k, v.family]));
+  const profOf = Object.fromEntries(Object.entries(catalog.styles).map(([k, v]) => [k, v.roof || 'hip']));
   const conv = catalog.building.conventions, SH = conv.storey_height, TS = catalog.terrain.conventions.tile_size;
   const LH = catalog.terrain.conventions.level_height, roofTable = catalog.building.roof.table;
   const fortTables = catalog.building.fort.tables, roofY = conv.roof.y_offset;
@@ -137,6 +138,7 @@ export function resolveBuildings(bgrid, tgrid, catalog) {
   const cell = (i, j) => (i >= 0 && i < W && j >= 0 && j < H) ? bgrid[j][i] : null;
   const bld = (i, j) => { const c = cell(i, j); return c && c[0] === 'b' ? c : null; };
   const intact = (i, j) => { const c = bld(i, j); return c && !c[3].includes('x') ? c[1] : 0; };
+  const profile = (i, j) => { const c = bld(i, j); return c ? profOf[styles[c[2]]] : null; };
   const anyStoreys = (i, j) => { const c = bld(i, j); return c ? c[1] : 0; };
   const base = (i, j) => tgrid ? tgrid[j][i][0] * LH : 0;
   const pathAt = (i, j) => !!tgrid && i >= 0 && i < W && j >= 0 && j < H && '=/'.includes(tgrid[j][i][1]);
@@ -206,13 +208,16 @@ export function resolveBuildings(bgrid, tgrid, catalog) {
       });
     }
     let m = 0;
-    NB8.forEach(([dx, dz], bit) => { if (intact(i + dx, j + dz) >= n) m |= 1 << bit; });
-    const [rid, rr] = roofTable[m];
+    const prof = profOf[style];
+    const same = (a, b) => intact(a, b) >= n && profile(a, b) === prof;
+    NB8.forEach(([dx, dz], bit) => { if (same(i + dx, j + dz)) m |= 1 << bit; });
+    let [rid, rr] = roofTable[m];
+    if (prof !== 'hip') rid = `roof_${prof}_${rid.slice(5)}`;
     add(rid, [cx, y0 + n * SH + roofY, cz], rr, style, [i, j]);
     ORDER.forEach((d, si) => {
       const [dx, dz] = DIRS[d], [tx, tz] = [-dz, dx];
-      if (intact(i + dx, j + dz) < n && intact(i + tx, j + tz) >= n && intact(i - tx, j - tz) >= n
-          && intact(i - dx, j - dz) >= n && (i * 5 + j * 3 + si) % 3 === 0)
+      if (prof === 'hip' && !same(i + dx, j + dz) && same(i + tx, j + tz) && same(i - tx, j - tz)
+          && same(i - dx, j - dz) && (i * 5 + j * 3 + si) % 3 === 0)
         add('dormer', [cx + dx * TS / 2, y0 + n * SH + roofY, cz + dz * TS / 2], EDGE_ROT[d], style, [i, j]);
     });
   }
