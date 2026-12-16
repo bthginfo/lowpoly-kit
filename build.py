@@ -9,9 +9,9 @@ sys.path.insert(0, str(pathlib.Path(__file__).parent))
 from lpk import palette, gltf                     # noqa: E402
 from lpk.geo import Mesh                          # noqa: E402
 from lpk.recipe import REGISTRY                   # noqa: E402
-import recipes.nature, recipes.props, recipes.terrain, recipes.terrain_props  # noqa: E402,F401
+import recipes.nature, recipes.props, recipes.terrain, recipes.terrain_props, recipes.biome_props  # noqa: E402,F401
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 OUT = pathlib.Path(__file__).parent / "dist"
 
 
@@ -21,6 +21,9 @@ def main():
     for cw in palette.COLORWAYS:
         (OUT / "palettes" / f"{cw}.png").write_bytes(palette.png(cw))
         (OUT / "palettes" / f"{cw}_emissive.png").write_bytes(palette.png(cw, emissive=True))
+        for b in palette.BIOMES:
+            (OUT / "palettes" / f"{cw}_{b}.png").write_bytes(palette.png(cw, biome=b))
+            (OUT / "palettes" / f"{cw}_{b}_emissive.png").write_bytes(palette.png(cw, emissive=True, biome=b))
 
     items = []
     for r in REGISTRY:
@@ -55,6 +58,12 @@ def main():
                     "emissive": {cw: f"palettes/{cw}_emissive.png" for cw in palette.COLORWAYS}},
         "kits": sorted({i["kit"] for i in items}),
         "terrain": {"conventions": recipes.terrain.CONVENTIONS, "autotile": recipes.terrain.AUTOTILE},
+        "biomes": {b: {"letter": v["letter"], "name": v["name"], "priority": v["priority"],
+                       "seasonal": v["seasonal"], "liquid": v.get("liquid", palette.LIQUID_DEFAULT),
+                       "palettes": {cw: f"palettes/{cw}_{b}.png" for cw in palette.COLORWAYS},
+                       "emissive": {cw: f"palettes/{cw}_{b}_emissive.png" for cw in palette.COLORWAYS}}
+                   for b, v in palette.BIOMES.items()},
+        "default_biome": "meadow",
         "assets": items,
     }
     (OUT / "catalog.json").write_text(json.dumps(catalog, indent=2))

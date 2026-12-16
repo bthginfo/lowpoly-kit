@@ -270,6 +270,72 @@ def _outward(side):
 
 
 # --------------------------------------------------------------------- tiles
+FRINGE_D = 0.55
+FRINGE_MARK = 1000
+
+
+def split_marked(mesh):
+    """Split faces whose color carries FRINGE_MARK into a second mesh."""
+    m = mesh.c >= FRINGE_MARK
+    a = Mesh(mesh.v, mesh.f[~m], mesh.c[~m])
+    b = Mesh(mesh.v, mesh.f[m], mesh.c[m] - FRINGE_MARK)
+    return a, b
+
+
+def sym_noise(x, z):
+    """Noise that is identical on both sides of every tile edge, for any tile rotation
+    (built from cos(pi*k*x) terms, which mirror at x = +-1 and swap under 90deg turns)."""
+    c = np.cos
+    return (0.35 * (c(2 * np.pi * x) * c(3 * np.pi * z) + c(3 * np.pi * x) * c(2 * np.pi * z))
+            + 0.15 * c(5 * np.pi * x) * c(5 * np.pi * z))
+
+
+FRINGE_GRID = 48
+
+
+def fringe_region(mask8, base=0.62, amp=0.32):
+    """Where a neighboring (stronger) biome grows into this tile.
+
+    Region = {p : dist(p, neighbor biome) < base + amp * sym_noise(p)}, contoured on a grid
+    whose nodes sit at the same places on every tile edge -> crossings match exactly."""
+    import contourpy
+    other = land_of(mask8)
+    xs = np.linspace(-1, 1, FRINGE_GRID + 1)
+    X, Z = np.meshgrid(xs, xs)
+    D = np.vectorize(lambda x, z: other.distance(Point(x, z)))(X, Z)
+    F = D - (base + amp * sym_noise(X, Z))
+    gen = contourpy.contour_generator(xs, xs, F, fill_type="OuterOffset")
+    pts_list, offs_list = gen.filled(-1e9, 0.0)
+    polys = []
+    for pts, offs in zip(pts_list, offs_list):
+        rings = [pts[offs[k]:offs[k + 1]] for k in range(len(offs) - 1)]
+        poly = Polygon(rings[0], rings[1:]).buffer(0)
+        if poly.area > 1e-4:
+            polys.append(poly)
+    return unary_union(polys).intersection(SQUARE)
+
+
+def fringe_tile(mask8, rng, seed=0.0):
+    """Ground tile whose `fringe` part takes the neighbor biome's material."""
+    reg = fringe_region(mask8)
+    gcol = ground_color(seed)
+
+    def color(x, z):
+        c = gcol(x, z)
+        if reg.contains(Point(x, z)):
+            return (C.GROUND if c == C.GROUND_DARK else c) + FRINGE_MARK
+        return c
+
+    feats = [ln.simplify(0.04) for ln in lines_of(reg.boundary)]
+    top, ring = surface(feats, lambda x, z: 0.0, color, rng)
+    sk = Mesh()
+    for s in SIDES:
+        sk = sk + skirt(side_points(ring, s), _outward(s), [(-SKIRT + 0.35, C.SOIL), (-SKIRT, C.SOIL_DARK)], color)
+    top_a, top_b = split_marked(top)
+    sk_a, sk_b = split_marked(sk)
+    return {"top": top_a, "rest": sk_a, "fringe": top_b + sk_b}
+
+
 def ground_tile(rng, seed=0.0):
     col = ground_color(seed)
     top, ring = surface([], lambda x, z: 0.0, col, rng)
@@ -390,8 +456,27 @@ def land_of(mask8):
     return unary_union([land, closed])     # union keeps the original corners exact
 
 
+FILLET = 1.25     # land fillet in inner lake corners -> waterline corner radius ~0.57 m
+
+
+def land_raw(mask8):
+    """Land around a water cell; inner corners (two orthogonal land neighbors) get a round
+    fillet so lake corners are soft. Fillets stay inside this tile next to its land edges,
+    so neighbors never need to know about them."""
+    sq = [box(dx * 2 - 1, dz * 2 - 1, dx * 2 + 1, dz * 2 + 1) for i, (dx, dz) in enumerate(NB8) if mask8 & (1 << i)]
+    if not sq:
+        return None
+    parts = list(sq)
+    for a, b, (cx, cz) in ((0, 2, (1, -1)), (2, 4, (1, 1)), (4, 6, (-1, 1)), (6, 0, (-1, -1))):
+        if mask8 & (1 << a) and mask8 & (1 << b):
+            ox, oz = cx - FILLET * cx, cz - FILLET * cz
+            corner = box(min(cx, ox), min(cz, oz), max(cx, ox), max(cz, oz))
+            parts.append(corner.difference(Point(ox, oz).buffer(FILLET, quad_segs=16)))
+    return unary_union(parts)
+
+
 def water_tile(mask8, rng, seed=0.0):
-    land = land_of(mask8)
+    land = land_raw(mask8)
     gcol = ground_color(seed)
 
     def dist(x, z):
@@ -409,14 +494,15 @@ def water_tile(mask8, rng, seed=0.0):
 
     feats = []
     if land is not None:
-        for d0 in (D_GRASS, D_WATERLINE, D_WET, SHORE[-2][0], SHORE[-1][0]):
-            feats += lines_of(land.buffer(d0, quad_segs=6).boundary)
+        feats += lines_of(land.boundary)
+        for d0 in (D_GRASS, D_WATERLINE, 0.8, D_WET, 1.2, 1.5):
+            feats += lines_of(land.buffer(d0, quad_segs=8).boundary)
     top, ring = surface(feats, lambda x, z: shore_h(dist(x, z)), color, rng, jitter=0.02)
     sk = Mesh()
     for s in SIDES:
         sk = sk + skirt(side_points(ring, s), _outward(s), [(-SKIRT + 0.35, C.SOIL), (-SKIRT, C.SOIL_DARK)], color)
     # water surface
-    wreg = SQUARE if land is None else SQUARE.difference(land.buffer(D_WATERLINE, quad_segs=6))
+    wreg = SQUARE if land is None else SQUARE.difference(land.buffer(D_WATERLINE, quad_segs=8))
     water = Mesh()
     for poly in getattr(wreg, "geoms", [wreg]):
         if poly.area < 1e-4:

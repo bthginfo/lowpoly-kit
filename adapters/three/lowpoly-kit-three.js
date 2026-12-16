@@ -1,16 +1,19 @@
 // three.js adapter for lowpoly-kit. Needs `three` (and its GLTFLoader) as peer dependency.
 //
 //   import { loadKit } from './lowpoly-kit-three.js';
-//   const kit = await loadKit('/lowpoly/');            // folder with catalog.json
-//   scene.add(await kit.spawn('pine_tall'));           // Object3D, shadows on
-//   await kit.setColorway('winter');                   // recolors every spawned asset
-//   kit.entry('pine_tall').collider                    // { shape: 'cylinder', radius, height }
-//   scene.add(await kit.buildTerrain(mapText));        // autotiled terrain (see parseTerrain)
+//   const kit = await loadKit('/lowpoly/');                     // folder with catalog.json
+//   scene.add(await kit.spawn('pine_tall'));                    // Object3D, shadows on
+//   scene.add(await kit.spawn('rock_large', { biome: 'desert' }));  // biome palette per instance
+//   await kit.setColorway('winter');                            // season, recolors everything
+//   kit.entry('pine_tall').collider                             // { shape: 'cylinder', radius, height }
+//   scene.add(await kit.buildTerrain(mapText));                 // autotiled terrain with biomes
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { parseTerrain, resolveTerrain } from './lowpoly-kit-terrain.js';
 
 export { parseTerrain, resolveTerrain };
+
+const LIQUID_DEFAULT = { alpha: 0.72, roughness: 0.15, emissive: 0 };
 
 export async function loadKit(base = './', { fetchGlb } = {}) {
   if (!base.endsWith('/')) base += '/';
@@ -20,7 +23,8 @@ export async function loadKit(base = './', { fetchGlb } = {}) {
   const byId = new Map(catalog.assets.map(a => [a.id, a]));
   const gltfCache = new Map();
   const texCache = new Map();
-  const materials = new Set();
+  const clones = new Map();          // `${material.uuid}|${biome}` -> material
+  const managed = new Map();         // material -> { biome, liquid }
   let colorway = 'summer';
 
   const tex = url => {
@@ -35,15 +39,39 @@ export async function loadKit(base = './', { fetchGlb } = {}) {
     }
     return texCache.get(url);
   };
+  const paletteUrls = biome => {
+    const b = biome && catalog.biomes?.[biome];
+    if (biome && !b) console.warn(`lowpoly-kit: unknown biome '${biome}'`);
+    return b ? [b.palettes[colorway], b.emissive[colorway]]
+      : [catalog.palette.colorways[colorway], catalog.palette.emissive[colorway]];
+  };
 
   async function paint(mats) {
-    const map = await tex(catalog.palette.colorways[colorway]);
-    const em = await tex(catalog.palette.emissive[colorway]);
-    for (const m of mats) {
+    await Promise.all([...mats].map(async m => {
+      const { biome, liquid } = managed.get(m);
+      const [mapUrl, emUrl] = paletteUrls(biome);
+      const [map, em] = await Promise.all([tex(mapUrl), tex(emUrl)]);
       m.map = map;
       if (m.emissiveMap) m.emissiveMap = em;
+      if (liquid) {
+        const l = catalog.biomes?.[biome]?.liquid ?? LIQUID_DEFAULT;
+        m.opacity = l.alpha; m.transparent = l.alpha < 1; m.depthWrite = l.alpha >= 1;
+        m.roughness = l.roughness;
+        m.emissiveMap = l.emissive > 0 ? em : null;
+        m.emissive.setScalar(l.emissive > 0 ? l.emissive : 0);
+      }
       m.needsUpdate = true;
+    }));
+  }
+
+  function materialFor(src, biome, liquid) {
+    const key = `${src.uuid}|${biome ?? ''}`;
+    if (!clones.has(key)) {
+      const m = src.clone();
+      clones.set(key, m);
+      managed.set(m, { biome, liquid });
     }
+    return clones.get(key);
   }
 
   async function gltf(entry) {
@@ -56,24 +84,30 @@ export async function loadKit(base = './', { fetchGlb } = {}) {
     return gltfCache.get(entry.id);
   }
 
-  return {
+  const kit = {
     catalog,
     entry: id => byId.get(id),
     ids: () => [...byId.keys()],
+    biomes: () => Object.keys(catalog.biomes ?? {}),
 
-    /** Clone of the asset as an Object3D (materials shared per asset). */
-    async spawn(id, { shadows = true } = {}) {
+    /** Clone of the asset as an Object3D. biome: palette for this instance; fringe: neighbor
+     *  biome for transition tiles (material "palette_fringe"). */
+    async spawn(id, { shadows = true, biome = null, fringe = null } = {}) {
       const entry = byId.get(id);
       if (!entry) throw new Error(`lowpoly-kit: unknown asset '${id}'`);
       const root = (await gltf(entry)).scene.clone(true);
-      const mats = [];
+      const mats = new Set();
       root.traverse(o => {
         if (!o.isMesh) return;
-        o.castShadow = o.receiveShadow = shadows;
-        mats.push(o.material);
-        materials.add(o.material);
+        const name = o.material.name;
+        o.castShadow = shadows && name !== 'water';
+        o.receiveShadow = shadows;
+        const b = name === 'palette_fringe' ? (fringe ?? biome) : biome;
+        o.material = materialFor(o.material, b, name === 'water');
+        mats.add(o.material);
       });
       root.userData.kit = entry;
+      root.userData.biome = biome;
       await paint(mats);
       return root;
     },
@@ -85,13 +119,13 @@ export async function loadKit(base = './', { fetchGlb } = {}) {
       const T = catalog.terrain.conventions;
       const tiles = resolveTerrain(grid, catalog);
       await Promise.all(tiles.map(async t => {
-        const o = await this.spawn(t.id, { shadows });
+        const o = await kit.spawn(t.id, { shadows, biome: t.biome, fringe: t.fringe });
         o.position.set(t.cell[0] * T.tile_size, t.level * T.level_height, t.cell[1] * T.tile_size);
         o.rotation.y = t.rot * Math.PI / 2;
         o.userData.tile = t;
         group.add(o);
         if (t.prop) {
-          const p = await this.spawn(t.prop.id, { shadows });
+          const p = await kit.spawn(t.prop.id, { shadows, biome: t.biome });
           p.position.copy(o.position); p.rotation.y = t.prop.rot * Math.PI / 2;
           group.add(p);
         }
@@ -103,7 +137,8 @@ export async function loadKit(base = './', { fetchGlb } = {}) {
     async setColorway(name) {
       if (!catalog.palette.colorways[name]) throw new Error(`lowpoly-kit: unknown colorway '${name}'`);
       colorway = name;
-      await paint(materials);
+      await paint(managed.keys());
     },
   };
+  return kit;
 }

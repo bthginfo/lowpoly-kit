@@ -21,13 +21,14 @@ maps = [(root / "viewer" / "demo_map.txt").read_text()]
 rng = random.Random(11)
 for _ in range(60):
     g = random_map(rng)
-    maps.append("\n".join(" ".join(f"{l}{k}" for l, k in row) for row in g))
+    maps.append("\n".join(" ".join(f"{l}{k}{b}" for l, k, b in row) for row in g))
 
 bad = 0
 with tempfile.TemporaryDirectory() as tmp:
     for n, text in enumerate(maps):
         f = pathlib.Path(tmp) / f"m{n}.txt"; f.write_text(text)
-        py = [[list(p["cell"]), p["id"], p["rot"], p.get("prop")] for p in resolve(parse(text), catalog)]
+        py = [[list(p["cell"]), p["id"], p["rot"], p["biome"], p.get("fringe"), p.get("prop")]
+              for p in resolve(parse(text), catalog)]
         runs = {"js": ["node", str(root / "tools" / "resolve_js.mjs"), str(dist / "catalog.json"), str(f)]}
         if rust:
             runs["rust"] = [rust, str(dist / "catalog.json"), str(f)]

@@ -17,20 +17,25 @@ RAMP_ROT = {"N": 0, "W": 1, "S": 2, "E": 3}     # canonical high side N, rotated
 
 
 def parse(text):
+    """Cell = level digit + kind + optional biome letter (default meadow), e.g. 0.  1=f  0~o"""
     rows = [ln.split() for ln in text.strip().splitlines() if ln.strip()]
-    return [[(int(c[0]), c[1]) for c in row] for row in rows]
+    return [[(int(c[0]), c[1], c[2] if len(c) > 2 else "m") for c in row] for row in rows]
 
 
 def resolve(grid, catalog):
-    """-> list of placements {id, cell:(i,j), level, rot, kind, ...} and props."""
+    """-> list of placements {id, cell:(i,j), level, rot, kind, biome, [fringe], [prop]}."""
+    grid = [[c if len(c) == 3 else (c[0], c[1], "m") for c in row] for row in grid]
     H, W = len(grid), len(grid[0])
     auto = catalog["terrain"]["autotile"]
+    biomes = catalog["biomes"]
+    by_letter = {v["letter"]: k for k, v in biomes.items()}
+    biome_of = lambda c: by_letter[c[2]]
 
     def cell(i, j):
         return grid[j][i] if 0 <= i < W and 0 <= j < H else None
 
     def ramp_dir(i, j):
-        L, k = cell(i, j)
+        L, k = cell(i, j)[:2]
         cands = [d for d in ORDER if (c := cell(i + DIRS[d][0], j + DIRS[d][1])) and c[0] == L + 1]
         if k == "/":
             pref = [d for d in cands if cell(i + DIRS[d][0], j + DIRS[d][1])[1] in "=/"]
@@ -40,13 +45,13 @@ def resolve(grid, catalog):
 
     def top_toward(i, j, d):
         """Height of cell (i,j)'s top at its edge facing direction d."""
-        L, k = cell(i, j)
+        L, k = cell(i, j)[:2]
         if k in "^/" and ramp_dir(i, j) == d:
             return L + 1
         return L
 
     def exposed(i, j):
-        L, k = cell(i, j)
+        L, k = cell(i, j)[:2]
         m, drop = 0, 0
         for b, d in enumerate(ORDER):
             n = cell(i + DIRS[d][0], j + DIRS[d][1])
@@ -64,7 +69,7 @@ def resolve(grid, catalog):
     kinds = {}
     for j in range(H):
         for i in range(W):
-            L, k = grid[j][i]
+            L, k = grid[j][i][:2]
             if k in "~b":
                 kinds[(i, j)] = "water"
             elif k in "^/":
@@ -94,12 +99,30 @@ def resolve(grid, catalog):
             return (ax == "EW") == (d in "EW")
         return False
 
+    def fringe(i, j):
+        """Strongest neighboring biome that grows into this ground cell, and its 8-mask."""
+        L = grid[j][i][0]
+        own = biomes[biome_of(grid[j][i])]["priority"]
+        cand = {}
+        for b, (dx, dz) in enumerate(NB8):
+            n = cell(i + dx, j + dz)
+            if n is None or n[0] != L or kinds[(i + dx, j + dz)] not in ("ground", "path", "cliff"):
+                continue
+            nb = biome_of(n)
+            if biomes[nb]["priority"] > own:
+                cand.setdefault(nb, 0)
+                cand[nb] |= 1 << b
+        if not cand:
+            return None, 0
+        best = max(cand, key=lambda x: biomes[x]["priority"])
+        return best, cand[best]
+
     out = []
     for j in range(H):
         for i in range(W):
-            L, k = grid[j][i]
+            L, k = grid[j][i][:2]
             kind = kinds[(i, j)]
-            p = {"cell": (i, j), "level": L, "kind": kind}
+            p = {"cell": (i, j), "level": L, "kind": kind, "biome": biome_of(grid[j][i])}
             if kind == "water":
                 m = 0
                 for b, (dx, dz) in enumerate(NB8):
@@ -115,14 +138,19 @@ def resolve(grid, catalog):
                 p["high"] = d
             elif kind == "cliff":
                 m, drop = exposed(i, j)
-                depth = min(2, max(1, drop))
+                depth = min(3, max(1, drop))
                 p["id"], p["rot"] = auto[f"cliff{depth}"]["table"][str(m)]
                 p["exposed"] = m
             elif kind == "path":
                 m = sum(1 << b for b, d in enumerate(ORDER) if path_link(i, j, d))
                 p["id"], p["rot"] = auto["path"]["table"][str(m)]
             else:
-                p["id"], p["rot"] = "ground_" + "abc"[(i * 7 + j * 13) % 3], 0
+                fb, fm = fringe(i, j)
+                fid, fr = auto["fringe"]["table"][str(fm)] if fb else (None, 0)
+                if fid:
+                    p["id"], p["rot"], p["fringe"] = fid, fr, fb
+                else:
+                    p["id"], p["rot"] = "ground_" + "abc"[(i * 7 + j * 13) % 3], 0
             out.append(p)
     return out
 
@@ -159,6 +187,14 @@ def random_map(rng, W=12, H=10):
             for i in range(W):
                 if abs(i - cx) <= rx and abs(j - cy) <= ry:
                     lv[j][i] = max(lv[j][i], up)
+    letters = "mfdasrwvo"
+    bio = [["m"] * W for _ in range(H)]
+    for _ in range(rng.randint(1, 4)):                       # biome blobs
+        cx, cy, r, b = rng.randrange(W), rng.randrange(H), rng.randint(1, 4), rng.choice(letters)
+        for j in range(H):
+            for i in range(W):
+                if (i - cx) ** 2 + (j - cy) ** 2 <= r * r + rng.random() * 3:
+                    bio[j][i] = b
     g = [[f"{lv[j][i]}." for i in range(W)] for j in range(H)]
     for _ in range(rng.randint(1, 3)):                       # lakes at level 0
         cx, cy, r = rng.randrange(W), rng.randrange(H), rng.randint(1, 3)
@@ -181,4 +217,4 @@ def random_map(rng, W=12, H=10):
                        and int(g[j + DIRS[d][1]][i + DIRS[d][0]][0]) == L + 1]
                 if ups:
                     g[j][i] = f"{L}{'/' if g[j][i][1] == '=' else '^'}"
-    return [[(int(c[0]), c[1]) for c in row] for row in g]
+    return [[(int(c[0]), c[1], bio[j][i]) for i, c in enumerate(row)] for j, row in enumerate(g)]

@@ -8,8 +8,9 @@ fn main() {
     let catalog: KitCatalog = serde_json::from_str(&std::fs::read_to_string(args.next().unwrap()).unwrap()).unwrap();
     let map = std::fs::read_to_string(args.next().unwrap()).unwrap();
     let info = catalog.terrain.as_ref().unwrap();
-    for t in resolve(&parse_map(&map), info) {
+    for t in resolve(&parse_map(&map), info, &catalog.biomes) {
         let prop = t.prop.map(|(id, r)| format!("{{\"id\":\"{id}\",\"rot\":{r}}}")).unwrap_or("null".into());
-        println!("[[{},{}],\"{}\",{},{}]", t.cell.0, t.cell.1, t.id, t.rot, prop);
+        let fringe = t.fringe.map(|b| format!("\"{b}\"")).unwrap_or("null".into());
+        println!("[[{},{}],\"{}\",{},\"{}\",{},{}]", t.cell.0, t.cell.1, t.id, t.rot, t.biome, fringe, prop);
     }
 }

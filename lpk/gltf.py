@@ -1,7 +1,8 @@
 """Minimal GLB writer: flat-shaded primitives, shared palette texture, extras.
 
 Materials (by name, identical in every file so engines can treat them alike):
-  palette  opaque, palette texture (+ emissive mask when needed)
+  palette         opaque, palette texture (+ emissive mask when needed)
+  palette_fringe  same, but takes the neighboring biome's palette (biome transitions)
   water    alpha-blended, palette texture, low roughness
 """
 import json
@@ -66,8 +67,8 @@ def write_glb(path, parts, name, extras, colorway="summer"):
 
     materials = []
     for k in kinds:
-        if k == "palette":
-            m = {"name": "palette", "pbrMetallicRoughness": {
+        if k in ("palette", "fringe"):
+            m = {"name": "palette" if k == "palette" else "palette_fringe", "pbrMetallicRoughness": {
                 "baseColorTexture": {"index": 0}, "metallicFactor": 0.0, "roughnessFactor": 0.9}}
             if has_emissive:
                 m["emissiveTexture"] = {"index": 1}

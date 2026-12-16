@@ -8,7 +8,7 @@ Unity (glTFast) und Blender laufen.
 python3 build.py        # erzeugt dist/: models/*.glb, palettes/*.png, catalog.json
 ```
 
-Abhängigkeiten: Python 3 mit numpy, Pillow, shapely, triangle (`pip install -r requirements.txt`). Kein Blender nötig.
+Abhängigkeiten: Python 3 mit numpy, Pillow, shapely, triangle, contourpy (`pip install -r requirements.txt`). Kein Blender nötig.
 
 ## Aufbau
 
@@ -37,8 +37,9 @@ zufälligen Karten (`tools/check_seams.py`).
 | Ränder | Seitenwände 1 m tief → Kartenrand sieht aus wie ein Diorama |
 
 **Kacheln:** `ground_a/b/c`, Wege (`path_end/straight/corner/t/cross/plaza`),
-15 Ufer-/Wasserkacheln (`water_###`, decken alle 256 Nachbarschaften ab), Klippen 1 m und
-2 m (`cliff{1,2}_edge/corner/ridge/end/pillar/flat`), Rampen (`ramp_grass`, `ramp_path`).
+15 Ufer-/Wasserkacheln (`water_###`, decken alle 256 Nachbarschaften ab), Klippen 1, 2 und
+3 m (`cliff{1,2,3}_edge/corner/ridge/end/pillar/flat`), Rampen (`ramp_grass`, `ramp_path`),
+14 Biom-Übergänge (`fringe_###`).
 **Deko:** Blumen, Schilf, Seerosen, Brücke (über eine Wasserkachel), Trittsteine.
 
 **Autotiling:** `catalog.json → terrain.autotile` enthält für jedes Set die fertige Tabelle
@@ -55,9 +56,46 @@ zufälligen Karten (`tools/check_seams.py`).
 ```
 
 Regeln, die der Auflöser anwendet: Erhöhte Zellen mit tieferem Nachbarn werden Klippen
-(Tiefe = größter Höhenunterschied, max. 2). Wege verbinden sich mit Wegen gleicher Ebene,
+(Tiefe = größter Höhenunterschied, max. 3). Wege verbinden sich mit Wegen gleicher Ebene,
 mit den Enden einer Weg-Rampe und mit Brücken. Wasser hat Ufer zu jeder Nicht-Wasser-Zelle.
 Plateaus nicht direkt an den Kartenrand legen, wenn der Rand als Diorama sichtbar ist.
+
+## Biome
+
+Ein Biom ist eine **Palette**, keine eigene Geometrie: Jede Kachel und jedes Deko-Teil kann
+in jedem Biom gespawnt werden, die Engine tauscht nur die Textur (und setzt die Flüssigkeit).
+Dadurch bleiben alle Kanten identisch, egal welches Biom daneben liegt.
+
+| Biom | Buchstabe | Flüssigkeit | Priorität |
+|---|---|---|---|
+| Schnee | `s` | Eis (fast deckend, glatt) | 8 |
+| Wald | `f` | dunkles Waldwasser | 7 |
+| Sumpf | `w` | trübes Moorwasser | 6 |
+| Wiese (Standard) | `m` | Wasser | 5 |
+| Savanne | `a` | Wasser | 4 |
+| Wüste | `d` | türkise Oase | 3 |
+| Gebirge | `r` | Gletscherwasser | 2 |
+| Vulkan | `v` | **Lava** (deckend, leuchtet) | 1 |
+| Meer & Strand | `o` | Tiefsee | 0 |
+
+Wiese, Wald und Savanne/Sumpf reagieren auf Jahreszeiten (`summer`, `autumn`, `winter`), die
+anderen sehen ganzjährig gleich aus. Paletten: `palettes/<jahreszeit>_<biom>.png`, Flüssigkeit
+und Leuchten: `catalog.json → biomes.<biom>.liquid`.
+
+**Übergänge:** Grenzen zwei Biome auf gleicher Höhe aneinander, wächst das Biom mit höherer
+Priorität mit einer welligen Kante in die Bodenkachel des anderen (`fringe_###`, 14 Formen,
+zweites Material `palette_fringe`). Die Welle ist so gebaut, dass sie über jede Kachelkante
+lückenlos weiterläuft (geprüft in `check_seams.py`). Grenzen an Wegen, Wasser und Klippen
+bleiben gerade, und wo drei Biome an einer Kachel zusammenkommen, bekommt sie nur den
+stärksten Übergang.
+
+**Biom-Deko:** Kaktus, Kugelkaktus, Palme, Düne, Akazie, Farn, Baumstumpf, Baumstamm, toter
+Baum, Felsnadel (auch verschneit), Geröll, Basaltsäulen, Lavafels (leuchtet), Eiskristalle,
+verschneite Kiefer, Koralle, Seetang. Alle vorhandenen Modelle passen sich dem Biom an
+(z. B. Steine werden in der Wüste zu Sandstein, Laub im Schnee weiß).
+
+Im Kartenformat folgt das Biom als dritter Buchstabe: `0.d` Wüstenboden, `1=f` Waldweg auf
+Ebene 1, `0~v` Lava, `0~o` Meer. Ohne Buchstabe gilt Wiese.
 
 ## Konventionen
 
@@ -112,6 +150,8 @@ cargo run --example render_preview -- ../../dist out.png autumn  # Vorschaubild 
 
 Gelände in Bevy: `catalog.terrain_bundles(map_text)` liefert `(KitAsset, Transform)` für
 jede Kachel und jedes Deko-Teil; in three.js `await kit.buildTerrain(map_text)`.
+Biom pro Objekt: Bevy `KitAsset::new("rock_large").biome("desert")`, three.js
+`kit.spawn('rock_large', { biome: 'desert' })`.
 
 **Godot / Unity / Blender:** GLB direkt importieren. Für Colorways die Albedo-Textur des
 Materials gegen `palettes/<name>.png` tauschen.
@@ -120,7 +160,7 @@ Materials gegen `palettes/<name>.png` tauschen.
 
 - Build ist reproduzierbar (zweiter Build byte-identisch)
 - alle GLBs fehler- und warnungsfrei im Khronos-`gltf-validator` (`npm run validate`)
-- Gelände-Nähte auf 60 zufälligen Karten + Demo-Karte (`tools/check_seams.py`)
+- Gelände-Nähte und Biom-Übergänge auf 60 zufälligen Karten + Demo-Welt (`tools/check_seams.py`)
 - Autotiling identisch in Python, JavaScript und Rust (`tools/check_autotile.py`)
 - Bevy lädt alle Modelle headless, Collider stimmen, Colorway-Tausch greift
 

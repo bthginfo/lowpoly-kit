@@ -2,3 +2,4 @@ numpy>=1.26
 pillow>=10
 shapely>=2.0
 triangle>=20250106
+contourpy>=1.3

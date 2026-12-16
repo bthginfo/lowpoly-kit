@@ -1,7 +1,12 @@
-"""One shared 4x4 palette for the whole library. Colorways = other PNGs, same layout.
+"""One shared 8x8 palette for the whole library.
 
-Each mesh face samples the center of one cell, so swapping the texture recolors
-every asset in any engine without special code.
+Every face samples the center of one cell. Colorways (seasons) and biomes are just other
+PNGs with the same layout, so recoloring is a texture swap in any engine.
+
+    palette(colorway, biome)  =  summer base  <- colorway overrides  <- biome overrides
+
+Biomes marked seasonal take the season into account (biome overrides per season);
+the others look the same all year.
 """
 import io
 from PIL import Image
@@ -14,10 +19,12 @@ NAMES = ["bark", "wood_light", "wood", "leaf_dark", "leaf", "leaf_light", "stone
          "stone_dark", "metal", "red", "cream", "fire", "fire_core", "grass", "snow",
          # 16+: terrain
          "ground", "ground_dark", "dirt", "dirt_dark", "sand", "sand_wet", "lakebed", "soil",
-         "soil_dark", "water", "flower_yellow", "flower_white", "flower_purple", "reed", "cliff_moss"]
+         "soil_dark", "water", "flower_yellow", "flower_white", "flower_purple", "reed", "cliff_moss",
+         # 31+: biome props
+         "cactus", "cactus_dark", "coral", "coral_light", "kelp", "lava", "ice", "ice_dark"]
 C = type("C", (), {n.upper(): i for i, n in enumerate(NAMES)})
 
-EMISSIVE = {C.FIRE, C.FIRE_CORE}
+EMISSIVE = {C.FIRE, C.FIRE_CORE, C.LAVA}
 
 COLORWAYS = {
     "summer": {
@@ -29,6 +36,8 @@ COLORWAYS = {
         "sand": "#e6d4a0", "sand_wet": "#c4ad7c", "lakebed": "#8c8a66", "soil": "#7b5a3d",
         "soil_dark": "#5f4530", "water": "#4aa3c9", "flower_yellow": "#f2c53d",
         "flower_white": "#f5f1e6", "flower_purple": "#9b6fc6", "reed": "#9aa857", "cliff_moss": "#6f8f4e",
+        "cactus": "#5f9a4a", "cactus_dark": "#4a7f3c", "coral": "#ff7f6b", "coral_light": "#ffb08f",
+        "kelp": "#4f7a35", "lava": "#ff5a14", "ice": "#cfeaf5", "ice_dark": "#9fcde0",
     },
     "autumn": {
         "leaf_dark": "#2f5240", "leaf": "#d0702a", "leaf_light": "#e8b23a", "grass": "#9a9a4a",
@@ -45,17 +54,132 @@ COLORWAYS = {
     },
 }
 
+# Liquid material per biome (the "water" material of water tiles).
+LIQUID_DEFAULT = {"alpha": 0.72, "roughness": 0.15, "emissive": 0.0}
 
-def colors(name):
-    base = dict(COLORWAYS["summer"]); base.update(COLORWAYS[name]); return base
+BIOMES = {
+    # letter: used in map text. priority: who grows into whom at flat borders (higher wins).
+    "meadow": {"letter": "m", "name": "Wiese", "priority": 5, "seasonal": True, "colors": {}},
+    "forest": {
+        "letter": "f", "name": "Wald", "priority": 7, "seasonal": True,
+        "colors": {
+            "ground": "#5f8f45", "ground_dark": "#557f3e", "dirt": "#8f6c48", "dirt_dark": "#7a5b3c",
+            "sand": "#b5a476", "sand_wet": "#8f8058", "lakebed": "#4f5a3a", "water": "#3f7f86",
+            "cliff_moss": "#4f7f3a", "grass": "#4f8f3c", "leaf_dark": "#264f30", "leaf": "#3f7a35",
+            "leaf_light": "#5f9a3f", "soil": "#5f4632",
+        },
+        "autumn": {"ground": "#8f8a48", "ground_dark": "#807a40", "leaf": "#c4602a", "leaf_light": "#d99a30",
+                   "grass": "#8f8a40", "cliff_moss": "#7a6f3a"},
+        "winter": {"ground": "#e6edf2", "ground_dark": "#d5e0e8", "dirt": "#b8b2a6", "leaf": "#d5e0e8",
+                   "leaf_light": "#eef3f7", "grass": "#bfccc4", "cliff_moss": "#dfe8ee", "sand": "#dfe6ea",
+                   "water": "#5f8fa6"},
+    },
+    "desert": {
+        "letter": "d", "name": "Wüste", "priority": 3, "seasonal": False,
+        "liquid": {"alpha": 0.75, "roughness": 0.12, "emissive": 0.0},
+        "colors": {
+            "ground": "#e8c88f", "ground_dark": "#ddbb80", "dirt": "#c9966a", "dirt_dark": "#b8865c",
+            "sand": "#f1dcab", "sand_wet": "#cdb07a", "lakebed": "#8a8a5a", "water": "#35b5ae",
+            "stone": "#cf9461", "stone_light": "#e3b07a", "stone_dark": "#a6704a", "cliff_moss": "#dcb47a",
+            "soil": "#b37a4a", "soil_dark": "#8f5c36", "grass": "#b8b05a", "leaf": "#6f9a3f",
+            "leaf_light": "#8fb04a", "leaf_dark": "#4f7a35",
+        },
+    },
+    "savanna": {
+        "letter": "a", "name": "Savanne", "priority": 4, "seasonal": False,
+        "colors": {
+            "ground": "#c8b56b", "ground_dark": "#bba75f", "dirt": "#b5804f", "dirt_dark": "#a37045",
+            "sand": "#dcc38c", "sand_wet": "#b59f6a", "lakebed": "#7a6f4a", "water": "#5a9fae",
+            "stone": "#a8907a", "stone_light": "#c4ad94", "stone_dark": "#7f6a58", "cliff_moss": "#a99a55",
+            "soil": "#8f5f3a", "soil_dark": "#6f4a2c", "grass": "#c4ad5a", "reed": "#c4ad5a",
+            "leaf": "#7f9a3f", "leaf_light": "#a3ae4f", "leaf_dark": "#566f33",
+        },
+    },
+    "snow": {
+        "letter": "s", "name": "Schnee", "priority": 8, "seasonal": False,
+        "liquid": {"alpha": 0.93, "roughness": 0.06, "emissive": 0.0},
+        "colors": {
+            "ground": "#eef3f7", "ground_dark": "#dfe7ee", "dirt": "#c6c6c0", "dirt_dark": "#b0aea6",
+            "sand": "#dde5ea", "sand_wet": "#a9b8c0", "lakebed": "#6f8a99", "water": "#c4e6f2",
+            "stone": "#8a95a2", "stone_light": "#c6d0da", "stone_dark": "#5b6471", "cliff_moss": "#f4f7fb",
+            "soil": "#6b5a4d", "soil_dark": "#4f4239", "grass": "#c9d6cf", "reed": "#b8ad86",
+            "leaf": "#dfe8ef", "leaf_light": "#f4f7fb", "leaf_dark": "#2c4a3e",
+            "flower_yellow": "#e9eef2", "flower_purple": "#e9eef2",
+        },
+    },
+    "swamp": {
+        "letter": "w", "name": "Sumpf", "priority": 6, "seasonal": False,
+        "liquid": {"alpha": 0.9, "roughness": 0.35, "emissive": 0.0},
+        "colors": {
+            "ground": "#6f8045", "ground_dark": "#63733f", "dirt": "#6b5a3a", "dirt_dark": "#5a4b30",
+            "sand": "#7f7550", "sand_wet": "#5f5a3c", "lakebed": "#3f4a2f", "water": "#5b6a3a",
+            "stone": "#6f7368", "stone_light": "#8a8f80", "stone_dark": "#4a4e45", "cliff_moss": "#56713a",
+            "soil": "#4f4230", "soil_dark": "#3a3024", "grass": "#6f8a45", "reed": "#8a8f4f",
+            "leaf": "#5f7a3a", "leaf_light": "#7a8f45", "leaf_dark": "#3f5a33",
+        },
+    },
+    "mountain": {
+        "letter": "r", "name": "Gebirge", "priority": 2, "seasonal": False,
+        "liquid": {"alpha": 0.78, "roughness": 0.1, "emissive": 0.0},
+        "colors": {
+            "ground": "#8e9487", "ground_dark": "#80867a", "dirt": "#a39a88", "dirt_dark": "#8f8775",
+            "sand": "#b5b0a3", "sand_wet": "#8f8b80", "lakebed": "#5c6168", "water": "#5598b8",
+            "stone": "#858c94", "stone_light": "#aab1b9", "stone_dark": "#5a6068", "cliff_moss": "#9aa38f",
+            "soil": "#6a6560", "soil_dark": "#4f4b47", "grass": "#7f9a5f", "leaf_dark": "#2a4a36",
+        },
+    },
+    "volcanic": {
+        "letter": "v", "name": "Vulkan", "priority": 1, "seasonal": False,
+        "liquid": {"alpha": 1.0, "roughness": 0.7, "emissive": 1.0},     # lava
+        "emissive_slots": ["water", "sand_wet"],
+        "colors": {
+            "ground": "#3f3b3b", "ground_dark": "#332f30", "dirt": "#5a4a42", "dirt_dark": "#4a3c35",
+            "sand": "#4b4442", "sand_wet": "#b8380e", "lakebed": "#2a2222", "water": "#ff6a1a",
+            "stone": "#4a4646", "stone_light": "#6a6464", "stone_dark": "#2a2626", "cliff_moss": "#6b3a2a",
+            "soil": "#3a2d28", "soil_dark": "#241b18", "grass": "#5a5a3a", "reed": "#4a4438",
+            "leaf": "#4a3f35", "leaf_light": "#5c4f42", "leaf_dark": "#2f2a26", "bark": "#2a2220",
+        },
+    },
+    "ocean": {
+        "letter": "o", "name": "Meer & Strand", "priority": 0, "seasonal": False,
+        "liquid": {"alpha": 0.86, "roughness": 0.1, "emissive": 0.0},
+        "colors": {
+            "ground": "#ead8a6", "ground_dark": "#e1cd98", "dirt": "#d4b47c", "dirt_dark": "#c4a46c",
+            "sand": "#f2e4bb", "sand_wet": "#c9b98a", "lakebed": "#1d3a5c", "water": "#1d5f9e",
+            "stone": "#9a978a", "stone_light": "#bdb9aa", "stone_dark": "#6f6c62", "cliff_moss": "#8fb070",
+            "soil": "#c9a46b", "soil_dark": "#a8834f", "grass": "#8fb070", "reed": "#b5b070",
+        },
+    },
+}
+BIOME_BY_LETTER = {b["letter"]: k for k, b in BIOMES.items()}
 
 
-def png(name, emissive=False):
-    cols = colors(name)
+def colors(colorway="summer", biome=None):
+    base = dict(COLORWAYS["summer"])
+    b = BIOMES.get(biome) if biome else None
+    if b is None or b["seasonal"]:
+        base.update(COLORWAYS[colorway])
+    if b:
+        base.update(b["colors"])
+        if b["seasonal"] and colorway in b:
+            base.update(b[colorway])
+    return base
+
+
+def emissive_slots(biome=None):
+    slots = set(EMISSIVE)
+    if biome:
+        slots |= {NAMES.index(n) for n in BIOMES[biome].get("emissive_slots", [])}
+    return slots
+
+
+def png(colorway="summer", emissive=False, biome=None):
+    cols = colors(colorway, biome)
+    em = emissive_slots(biome)
     img = Image.new("RGB", (GRID * CELL, GRID * CELL))
     img.paste("#808080", (0, 0, GRID * CELL, GRID * CELL))   # unused slots
     for i, n in enumerate(NAMES):
-        col = cols[n] if (not emissive or i in EMISSIVE) else "#000000"
+        col = cols[n] if (not emissive or i in em) else "#000000"
         x, y = (i % GRID) * CELL, (i // GRID) * CELL
         img.paste(col, (x, y, x + CELL, y + CELL))
     buf = io.BytesIO(); img.save(buf, "PNG"); return buf.getvalue()

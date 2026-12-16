@@ -6,18 +6,19 @@
 //! ```ignore
 //! app.add_plugins(LowpolyKitPlugin::new("lowpoly/catalog.json"));
 //! commands.spawn((KitAsset::new("pine_tall"), Transform::from_xyz(2.0, 0.0, 0.0)));
+//! commands.spawn((KitAsset::new("rock_large").biome("desert"), Transform::default()));
 //! commands.insert_resource(Colorway::new("autumn")); // recolors every kit asset
 //! ```
 use bevy::asset::io::Reader;
 use bevy::asset::{AssetLoader, LoadContext};
-use bevy::gltf::GltfAssetLabel;
-use bevy::platform::collections::{HashMap, HashSet};
+use bevy::gltf::{GltfAssetLabel, GltfMaterialName};
+use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::world_serialization::{WorldAssetRoot, WorldInstanceReady};
 use serde::Deserialize;
 
 pub mod terrain;
-pub use terrain::{parse_map, resolve, TerrainInfo, TilePlacement};
+pub use terrain::{parse_map, resolve, BiomeInfo, LiquidInfo, TerrainInfo, TilePlacement};
 
 // ---------------------------------------------------------------- catalog ---
 
@@ -33,6 +34,9 @@ pub struct KitCatalog {
     /// Grid rules and autotile tables (present when the terrain kit is included).
     #[serde(default)]
     pub terrain: Option<TerrainInfo>,
+    /// Biome palettes and liquids.
+    #[serde(default)]
+    pub biomes: std::collections::HashMap<String, BiomeInfo>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -83,12 +87,14 @@ impl KitCatalog {
         let info = self.terrain.as_ref().expect("catalog has no terrain kit");
         let (ts, lh) = (info.conventions.tile_size, info.conventions.level_height);
         let mut out = Vec::new();
-        for t in resolve(&parse_map(map), info) {
+        for t in resolve(&parse_map(map), info, &self.biomes) {
             let pos = Vec3::new(t.cell.0 as f32 * ts, t.level as f32 * lh, t.cell.1 as f32 * ts);
             let rot = |r: u8| Quat::from_rotation_y(r as f32 * std::f32::consts::FRAC_PI_2);
-            out.push((KitAsset::new(t.id.clone()), Transform::from_translation(pos).with_rotation(rot(t.rot))));
+            let mut a = KitAsset::new(t.id.clone()).biome(t.biome.clone());
+            a.fringe = t.fringe.clone();
+            out.push((a, Transform::from_translation(pos).with_rotation(rot(t.rot))));
             if let Some((id, r)) = &t.prop {
-                out.push((KitAsset::new(id.clone()), Transform::from_translation(pos).with_rotation(rot(*r))));
+                out.push((KitAsset::new(id.clone()).biome(t.biome.clone()), Transform::from_translation(pos).with_rotation(rot(*r))));
             }
         }
         out
@@ -121,14 +127,28 @@ impl AssetLoader for CatalogLoader {
 
 // ------------------------------------------------------------- public API ---
 
-/// Spawn a catalog asset on this entity, e.g. `KitAsset::new("oak_b")`.
+/// Spawn a catalog asset on this entity, e.g. `KitAsset::new("oak_b").biome("desert")`.
 #[derive(Component, Debug, Clone)]
 #[require(Transform, Visibility)]
-pub struct KitAsset(pub String);
+pub struct KitAsset {
+    pub id: String,
+    /// Palette for this instance (`None` = default palette). Terrain tiles: the cell's biome.
+    pub biome: Option<String>,
+    /// Biome for the `palette_fringe` material of transition tiles.
+    pub fringe: Option<String>,
+}
 
 impl KitAsset {
     pub fn new(id: impl Into<String>) -> Self {
-        Self(id.into())
+        Self { id: id.into(), biome: None, fringe: None }
+    }
+    pub fn biome(mut self, biome: impl Into<String>) -> Self {
+        self.biome = Some(biome.into());
+        self
+    }
+    pub fn fringe(mut self, biome: impl Into<String>) -> Self {
+        self.fringe = Some(biome.into());
+        self
     }
 }
 
@@ -136,7 +156,7 @@ impl KitAsset {
 #[derive(Component, Debug, Clone, Copy)]
 pub struct KitReady;
 
-/// Active colorway (palette PNG). Change it to recolor every kit asset.
+/// Active colorway / season (palette PNG). Change it to recolor every kit asset.
 #[derive(Resource, Debug, Clone, PartialEq, Eq)]
 pub struct Colorway(pub String);
 
@@ -196,10 +216,17 @@ impl Plugin for LowpolyKitPlugin {
 #[derive(Component)]
 struct KitSpawned;
 
-/// Materials that belong to kit assets (shared per GLB).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Role {
+    Palette,
+    Liquid,
+}
+
+/// Kit materials: one clone per (glTF material, biome), recolored together.
 #[derive(Resource, Default)]
 struct KitMaterials {
-    ids: HashSet<AssetId<StandardMaterial>>,
+    clones: HashMap<(AssetId<StandardMaterial>, Option<String>), Handle<StandardMaterial>>,
+    managed: Vec<(Handle<StandardMaterial>, Option<String>, Role)>,
     dirty: bool,
     /// Roots whose materials were collected but not yet recolored.
     pending: Vec<Entity>,
@@ -217,8 +244,8 @@ fn spawn_kit_assets(
     for (entity, asset) in &pending {
         let mut e = commands.entity(entity);
         e.insert(KitSpawned);
-        let Some(entry) = catalog.get(&asset.0) else {
-            warn!("lowpoly-kit: unknown asset id '{}'", asset.0);
+        let Some(entry) = catalog.get(&asset.id) else {
+            warn!("lowpoly-kit: unknown asset id '{}'", asset.id);
             continue;
         };
         let scene = server.load(GltfAssetLabel::Scene(0).from_asset(kit.path(&entry.file)));
@@ -231,19 +258,34 @@ fn spawn_kit_assets(
 
 fn collect_materials(
     ev: On<WorldInstanceReady>,
-    kits: Query<(), With<KitAsset>>,
+    kits: Query<&KitAsset>,
     children: Query<&Children>,
-    mats: Query<&MeshMaterial3d<StandardMaterial>>,
+    mut mats: Query<(&mut MeshMaterial3d<StandardMaterial>, Option<&GltfMaterialName>)>,
     mut store: ResMut<KitMaterials>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     let root = ev.entity;
-    if kits.get(root).is_err() {
-        return;
-    }
+    let Ok(asset) = kits.get(root) else { return };
     for e in children.iter_descendants(root) {
-        if let Ok(m) = mats.get(e) {
-            store.dirty |= store.ids.insert(m.0.id());
-        }
+        let Ok((mut m, name)) = mats.get_mut(e) else { continue };
+        let name = name.map(|n| n.0.as_str()).unwrap_or("palette");
+        let (role, biome) = match name {
+            "water" => (Role::Liquid, asset.biome.clone()),
+            "palette_fringe" => (Role::Palette, asset.fringe.clone().or_else(|| asset.biome.clone())),
+            _ => (Role::Palette, asset.biome.clone()),
+        };
+        let key = (m.0.id(), biome.clone());
+        let handle = match store.clones.get(&key) {
+            Some(h) => h.clone(),
+            None => {
+                let Some(src) = materials.get(&m.0).cloned() else { continue };
+                let h = materials.add(src);
+                store.clones.insert(key, h.clone());
+                store.managed.push((h.clone(), biome, role));
+                h
+            }
+        };
+        m.0 = handle;
     }
     store.pending.push(root);
     store.dirty = true;
@@ -263,26 +305,36 @@ fn apply_colorway(
     }
     let Some(kit) = kit else { return };
     let Some(catalog) = catalogs.get(&kit.catalog) else { return };
-    let (Some(map), Some(em)) = (
-        catalog.palette.colorways.get(&colorway.0),
-        catalog.palette.emissive.get(&colorway.0),
-    ) else {
-        warn!("lowpoly-kit: unknown colorway '{}', keeping current palette", colorway.0);
-        store.dirty = false;
-        for root in std::mem::take(&mut store.pending) {
-            if let Ok(mut e) = commands.get_entity(root) {
-                e.insert(KitReady);
+    let cw = &colorway.0;
+    if !catalog.palette.colorways.contains_key(cw) {
+        warn!("lowpoly-kit: unknown colorway '{cw}', keeping current palette");
+    } else {
+        for (handle, biome, role) in store.managed.iter() {
+            let info = biome.as_ref().and_then(|b| catalog.biomes.get(b));
+            if biome.is_some() && info.is_none() {
+                warn!("lowpoly-kit: unknown biome '{}'", biome.as_ref().unwrap());
             }
-        }
-        return;
-    };
-    let map: Handle<Image> = server.load(kit.path(map));
-    let em: Handle<Image> = server.load(kit.path(em));
-    for id in store.ids.iter().copied() {
-        if let Some(mut mat) = materials.get_mut(id) {
-            mat.base_color_texture = Some(map.clone());
+            let (map, em) = match info {
+                Some(b) => (&b.palettes[cw], &b.emissive[cw]),
+                None => (&catalog.palette.colorways[cw], &catalog.palette.emissive[cw]),
+            };
+            let Some(mut mat) = materials.get_mut(handle.id()) else { continue };
+            mat.base_color_texture = Some(server.load(kit.path(map)));
             if mat.emissive_texture.is_some() {
-                mat.emissive_texture = Some(em.clone());
+                mat.emissive_texture = Some(server.load(kit.path(em)));
+            }
+            if *role == Role::Liquid {
+                let l = info.map(|b| b.liquid).unwrap_or(LiquidInfo { alpha: 0.72, roughness: 0.15, emissive: 0.0 });
+                mat.base_color = Color::srgba(1.0, 1.0, 1.0, l.alpha);
+                mat.alpha_mode = if l.alpha < 1.0 { AlphaMode::Blend } else { AlphaMode::Opaque };
+                mat.perceptual_roughness = l.roughness;
+                if l.emissive > 0.0 {
+                    mat.emissive_texture = Some(server.load(kit.path(em)));
+                    mat.emissive = LinearRgba::rgb(l.emissive, l.emissive, l.emissive);
+                } else {
+                    mat.emissive_texture = None;
+                    mat.emissive = LinearRgba::BLACK;
+                }
             }
         }
     }

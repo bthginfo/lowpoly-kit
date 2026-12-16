@@ -18,6 +18,8 @@ CONVENTIONS = {
 
 def _tile(res, mask_meta):
     parts = [(res["top"] + res["rest"], "palette")]
+    if "fringe" in res and len(res["fringe"].f):
+        parts.append((res["fringe"], "fringe"))
     if "water" in res and len(res["water"].f):
         parts.append((res["water"], "water"))
     return {"parts": parts, "collider": {"shape": "mesh"}, "extras": {"tile": mask_meta}}
@@ -66,8 +68,8 @@ for _mask in _water_canon:
 
 # ----------------------------------------------------------------- cliffs ---
 CLIFF_SHAPES = {0: "flat", 1: "edge", 3: "corner", 5: "ridge", 7: "end", 15: "pillar"}
-for _depth in (1, 2):
-    AUTOTILE[f"cliff{_depth}"] = {"mask": "mask4", "neighbors": "exposed = neighbor top is lower (a ramp leading up counts as same height)",
+for _depth in (1, 2, 3):
+    AUTOTILE[f"cliff{_depth}"] = {"mask": "mask4", "neighbors": "exposed = neighbor top is lower (a ramp leading up counts as same height); depth = largest drop, max 3",
                                   "table": {}}
     for m in range(16):
         c, r = T.canonical(m, T.rot4)
@@ -80,6 +82,23 @@ for _depth in (1, 2):
             return fn
         asset(f"cliff{_depth}_{_shape}", "terrain", ["tile", "cliff", "rock"],
               [{"seed": 300 + _depth * 20 + _mask, "suffix": ""}], name=f"Klippe {_depth} m {_shape}")(_make())
+
+
+# --------------------------------------------------------- biome borders ---
+AUTOTILE["fringe"] = {"mask": "mask8", "neighbors": "same-level ground/path/cliff-top cells of the strongest neighboring biome with higher priority",
+                      "table": {}}
+_fringe_canon = sorted({T.canonical(T.blob8(m), T.rot8)[0] for m in range(1, 256)})
+for m in range(256):
+    c, r = T.canonical(T.blob8(m), T.rot8)
+    AUTOTILE["fringe"]["table"][m] = [f"fringe_{c:03d}" if c else None, r]
+
+for _mask in _fringe_canon:
+    def _make(mask=_mask):
+        def fn(rng):
+            return _tile(T.fringe_tile(mask, rng, seed=rng.uniform(0, 9)), {"set": "fringe", "mask": mask})
+        return fn
+    asset(f"fringe_{_mask:03d}", "terrain", ["tile", "ground", "biome", "transition"],
+          [{"seed": 600 + _mask, "suffix": ""}], name=f"Biom-Übergang {_mask:03d}")(_make())
 
 
 # ------------------------------------------------------------------ ramps ---

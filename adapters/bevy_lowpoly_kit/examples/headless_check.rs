@@ -82,8 +82,8 @@ fn run_check(
         None => {
             // colliders must match the catalog exactly
             for (asset, collider, _) in &assets {
-                let entry = catalog.get(&asset.0).expect("asset in catalog");
-                assert_eq!(entry.collider.as_ref(), collider, "collider mismatch for {}", asset.0);
+                let entry = catalog.get(&asset.id).expect("asset in catalog");
+                assert_eq!(entry.collider.as_ref(), collider, "collider mismatch for {}", asset.id);
             }
             let paths = palette_paths();
             assert!(!paths.is_empty(), "no kit materials found");
