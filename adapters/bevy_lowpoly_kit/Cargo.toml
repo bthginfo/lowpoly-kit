@@ -11,3 +11,8 @@ serde_json = "1"
 [dev-dependencies]
 # Extra features only for the preview example (camera, tonemapping, screenshots).
 bevy = { version = "0.20.1", default-features = false, features = ["default_app", "std", "multi_threaded", "bevy_gltf", "bevy_pbr", "scene", "png", "bevy_animation", "gltf_animation", "morph_animation", "bevy_core_pipeline", "tonemapping_luts", "zstd_rust"] }
+
+# Optimised dependencies in debug builds: much faster, and Bevy's glTF/animation loading stays
+# within the default thread stacks (unoptimised it overflows the IO task pool).
+[profile.dev.package."*"]
+opt-level = 2
