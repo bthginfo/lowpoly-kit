@@ -1,7 +1,8 @@
 //! Renders every catalog asset with Bevy (no window needed) and saves a PNG.
 //!
 //! cargo run --release --example render_preview -- ../../dist preview.png [colorway] [map.txt]
-//! With a map file it renders the autotiled terrain (or a room map) instead of the asset grid.
+//! With a map file it renders the autotiled terrain (or a room map) instead of the asset grid;
+//! with `figures` instead of a map it renders animated figures, each in a different clip.
 use std::time::Duration;
 
 use bevy::app::ScheduleRunnerPlugin;
@@ -27,8 +28,8 @@ fn main() -> AppExit {
     let dist = std::fs::canonicalize(args.next().unwrap_or_else(|| "../../dist".into())).expect("dist");
     let out = args.next().unwrap_or_else(|| "preview.png".into());
     let colorway = args.next().unwrap_or_else(|| "summer".into());
-    let map = args.next().map(|p| std::fs::read_to_string(p).expect("map file"));
-    let cam = if map.is_some() { (Vec3::new(30.0, 24.0, 40.0), Vec3::new(15.0, 0.0, 12.0)) } else { (Vec3::new(0.0, 15.0, 21.0), Vec3::new(0.0, 0.8, 0.0)) };
+    let map = args.next().map(|p| if p == "figures" { p } else { std::fs::read_to_string(p).expect("map file") });
+    let cam = if map.as_deref() == Some("figures") { (Vec3::new(2.0, 3.2, 7.5), Vec3::new(0.0, 0.8, 0.0)) } else if map.is_some() { (Vec3::new(30.0, 24.0, 40.0), Vec3::new(15.0, 0.0, 12.0)) } else { (Vec3::new(0.0, 15.0, 21.0), Vec3::new(0.0, 0.8, 0.0)) };
     App::new()
         .add_plugins(
             DefaultPlugins
@@ -57,7 +58,7 @@ fn main() -> AppExit {
                 DirectionalLight { illuminance: 9000.0, shadow_maps_enabled: true, ..default() },
                 Transform::from_xyz(12.0, 20.0, 9.0).looking_at(Vec3::ZERO, Vec3::Y),
             ));
-            if map.is_none() { commands.spawn((
+            if map.is_none() || map.as_deref() == Some("figures") { commands.spawn((
             ));
             commands.spawn((
                 Mesh3d(meshes.add(Circle::new(40.0))),
@@ -87,6 +88,16 @@ fn run(
     }
     let Some(kit) = kit else { return };
     let Some(catalog) = catalogs.get(&kit.catalog) else { return };
+    if !shot.spawned && shot.map.as_deref() == Some("figures") {
+        let figs = [("chr_blacksmith_a", "work"), ("chr_guard_a", "walk"), ("chr_villager_f_a", "wave"), ("chr_knight_a", "attack"),
+                    ("enemy_skeleton_warrior", "run"), ("animal_horse", "eat"), ("animal_dog", "walk"), ("chr_wizard_a", "idle")];
+        for (i, (id, clip)) in figs.iter().enumerate() {
+            commands.spawn((KitAsset::new(*id), KitAnimation::new(*clip),
+                            Transform::from_xyz((i as f32 - 3.5) * 1.3, 0.0, 0.0).with_rotation(Quat::from_rotation_y(0.5))));
+        }
+        shot.spawned = true;
+        return;
+    }
     if !shot.spawned && shot.map.is_some() {
         let m = shot.map.as_deref().unwrap();
         let bundles = if m.trim_start().starts_with("theme") { catalog.room_bundles(m, false) } else { catalog.terrain_bundles(m) };
@@ -112,7 +123,7 @@ fn run(
     }
     shot.ready_frames += 1;
     match shot.shot_at {
-        None if shot.ready_frames > 30 => {
+        None if shot.ready_frames > 45 => {
             commands.spawn(Screenshot::image(shot.target.clone())).observe(save_to_disk(shot.out.clone()));
             shot.shot_at = Some(shot.frames);
         }

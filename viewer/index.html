@@ -170,6 +170,7 @@ async function buildWorld(mapUrl, decor, chimneys) {
   world.position.sub(new THREE.Vector3((W - 1) * TS / 2, 0, (H - 1) * TS / 2));
   world.userData.size = Math.max(W, H) * TS;
   world.userData.bgrid = bgrid;
+  world.userData.grid = grid;
   return world;
 }
 
@@ -341,6 +342,151 @@ async function buildRoomWorld(url, decor, textIn = null, furnish = false) {
 }
 
 const worlds = {};
+// ------------------------------------------------------------------ life
+// [figure id, palette (null = default), behaviour, points [[i, j, dx, dz, y]], options]
+// behaviours: 'patrol' walks the points back and forth (pausing), 'wander' strolls around the first point
+// (radius opts.r), anything else is a clip played on the spot (opts.rot = quarter turns, opts.yaw = radians).
+const TOWN_LIFE = [
+  // Orient
+  ['chr_orient_merchant_a', null, 'idle', [[3, 3, 0, 0.9]], { rot: 2 }], ['chr_nomad_a', null, 'patrol', [[0, 4], [8, 4]]],
+  ['chr_orient_woman_a', null, 'patrol', [[1, 8], [8, 8], [8, 7]]], ['chr_orient_guard_a', null, 'idle', [[4, 3, 0.3, 1.3]], { rot: 0 }],
+  ['animal_camel', null, 'patrol', [[2, 7, 0, 0.5], [7, 8]]], ['chr_genie_lamp_seller_b', null, 'wave', [[3, 3, 1.0, 0.9]], { rot: 2 }],
+  ['animal_cat', null, 'wander', [[7, 5]], { r: 1.2 }], ['chr_nomad_b', null, 'patrol', [[9, 0], [9, 8]]],
+  // Antike
+  ['chr_legionary_a', null, 'patrol', [[10, 4], [18, 4]]], ['chr_legionary_b', null, 'patrol', [[18, 4, 0, 0.6], [10, 4, 0, 0.6]]],
+  ['chr_greek_citizen_a', null, 'idle', [[13, 5, 0, 0.2]], { rot: 1 }], ['chr_greek_woman_a', null, 'idle', [[14, 5, -0.4, 0.3]], { rot: 3 }],
+  ['chr_greek_citizen_b', null, 'patrol', [[11, 8], [17, 8]]], ['animal_goat', null, 'wander', [[14, 7]], { r: 1.5 }],
+  // Asien
+  ['chr_samurai_a', null, 'patrol', [[20, 4], [29, 4]]], ['chr_kimono_woman_a', null, 'patrol', [[20, 8], [29, 8]]],
+  ['chr_rice_farmer_a', null, 'work', [[28, 2]], { rot: 3 }], ['chr_asia_monk_a', null, 'patrol', [[19, 1], [19, 8]]],
+  ['chr_scholar_a', null, 'idle', [[24, 6, 0, -0.3]], { rot: 0 }], ['animal_koi', null, 'patrol', [[27, 6, 0.2, 0.2, -0.25], [28, 7, -0.2, -0.2, -0.25]]],
+  ['chr_kimono_woman_b', null, 'idle', [[23, 6, 0.5, -0.2]], { rot: 1 }],
+  // Europa, Gründerzeit
+  ['chr_villager_m_a', null, 'patrol', [[0, 14], [9, 14], [9, 10]]], ['chr_villager_f_b', null, 'patrol', [[8, 19], [8, 15], [1, 15, 0, 0.5]]],
+  ['chr_blacksmith_a', null, 'work', [[6, 16]], { rot: 1 }], ['chr_farmer_a', null, 'work', [[4, 18, 0.4]], { rot: 0 }],
+  ['chr_child_a', null, 'patrol', [[2, 17], [5, 17]]], ['chr_child_f_b', null, 'wave', [[3, 17, 0.4, 0.5]], { rot: 3 }],
+  ['animal_dog', null, 'patrol', [[2, 17, 0, 0.5], [5, 17, 0, 0.5]]], ['animal_sheep', null, 'wander', [[0, 19]], { r: 1 }],
+  ['animal_sheep', null, 'wander', [[1, 19, 0.4]], { r: 1 }], ['animal_cow', null, 'wander', [[4, 19, 0.5]], { r: 1.2 }],
+  ['animal_chicken', null, 'wander', [[5, 19]], { r: 1 }], ['animal_rooster', null, 'wander', [[5, 19, 0.6, -0.3]], { r: 0.8 }],
+  ['animal_chicken', null, 'wander', [[3, 19, 0.6, 0.3]], { r: 0.8 }], ['chr_merchant_b', null, 'idle', [[7, 13, 0, 0.2]], { rot: 3 }],
+  ['animal_horse_saddled', null, 'idle', [[8, 12, 0.5, 0.3]], { rot: 1 }], ['chr_monk_a', null, 'patrol', [[0, 18, 0.6], [0, 15, 0.6]]],
+  ['chr_guard_a', null, 'patrol', [[9, 11], [9, 19]]], ['chr_bard_a', null, 'wave', [[4, 17, 0, 0.4]], { rot: 2 }],
+  // Moderne
+  ['chr_citizen_a', null, 'patrol', [[10, 14], [19, 14]]], ['chr_citizen_f_b', null, 'patrol', [[19, 14, 0, 0.6], [10, 14, 0, 0.6]]],
+  ['chr_citizen_c', null, 'patrol', [[19, 10], [19, 19]]], ['chr_worker_b', null, 'work', [[14, 12, -0.3, 0.6]], { rot: 0 }],
+  ['chr_worker_d', null, 'idle', [[14, 12, 0.5, 0.9]], { rot: 3 }], ['chr_police_a', null, 'idle', [[17, 13, 0.4]], { rot: 2 }],
+  ['chr_citizen_f_d', null, 'sit', [[17, 13, -0.1, -0.1]], { rot: 0 }], ['animal_dog_shepherd', null, 'wander', [[16, 16]], { r: 1.5 }],
+  ['animal_crow', null, 'peck', [[12, 18, 0.3, 0.2]], { rot: 1 }],
+  // Tropen, Steppe
+  ['chr_islander_a', null, 'patrol', [[20, 13], [29, 13]]], ['chr_fisher_a', null, 'idle', [[27, 14, 0.2, 0.6]], { rot: 2 }],
+  ['chr_fisher_b', null, 'work', [[21, 14, 0, 0.6]], { rot: 2 }], ['chr_islander_b', null, 'idle', [[22, 11, 0.3]], { rot: 0 }],
+  ['animal_elephant', null, 'patrol', [[25, 12, 0, 0.4], [29, 12]]], ['animal_parrot', null, 'idle', [[21, 12, 0.6, 0.3]], { rot: 1 }],
+  ['animal_tropical_fish', null, 'patrol', [[22, 17, 0, 0, -0.3], [26, 18, 0, 0, -0.3]]], ['animal_fish', null, 'patrol', [[24, 16, 0, 0, -0.3], [21, 19, 0, 0, -0.3]]],
+  ['animal_gull', null, 'fly', [[25, 16, 0, 0, 2.2]], { rot: 1 }], ['chr_hunter_a', null, 'patrol', [[29, 10], [29, 13]]],
+];
+const TERRAIN_LIFE = [
+  ['animal_polar_bear', null, 'wander', [[4, 2, 0, 0, 0]], { r: 1.5, lvl: true }], ['animal_wolf', null, 'patrol', [[1, 4], [5, 4]]],
+  ['animal_deer', null, 'wander', [[2, 9]], { r: 1.6 }], ['animal_fox', null, 'wander', [[5, 8]], { r: 1.4 }],
+  ['animal_rabbit', null, 'wander', [[3, 8, 0.4]], { r: 1 }], ['animal_boar', null, 'wander', [[1, 7]], { r: 1.2 }],
+  ['animal_bear', null, 'wander', [[5, 11]], { r: 1.2 }], ['animal_sheep', null, 'wander', [[14, 7]], { r: 1.2 }],
+  ['animal_sheep', null, 'wander', [[15, 7, 0.4]], { r: 1.2 }], ['animal_cow', null, 'wander', [[13, 10]], { r: 1.2 }],
+  ['animal_horse', null, 'wander', [[10, 12]], { r: 1.5 }], ['animal_chicken', null, 'wander', [[10, 8]], { r: 1 }],
+  ['chr_villager_m_c', null, 'patrol', [[7, 8], [14, 8]]], ['chr_farmer_f_a', null, 'work', [[14, 9, 0, 0.3]], { rot: 3 }],
+  ['chr_hunter_b', null, 'patrol', [[2, 6], [2, 10]]], ['chr_child_b', null, 'wave', [[10, 10, 0.3]], { rot: 2 }],
+  ['animal_camel', null, 'patrol', [[20, 0], [20, 4]]], ['chr_nomad_a', null, 'patrol', [[21, 1], [21, 9]]],
+  ['animal_goat', null, 'wander', [[16, 9]], { r: 1.2 }], ['animal_duck', null, 'wander', [[2, 12]], { r: 1 }],
+  ['animal_gull', null, 'fly', [[15, 13, 0, 0, 2.5]], { rot: 1 }], ['chr_fisher_a', null, 'idle', [[12, 12, 0, 0.6]], { rot: 2 }],
+];
+const INTERIOR_LIFE = [
+  ['chr_villager_f_a', 'cozy', 'idle', [[4, 1, 0, -0.75]], { rot: 0 }], ['chr_merchant_a', 'cozy', 'sit', [[2, 2, 0.0, -0.25]], { rot: 0 }],
+  ['chr_villager_m_b', 'cozy', 'sit', [[4, 3, -0.6, 0]], { rot: 1 }], ['chr_bard_b', 'cozy', 'wave', [[3, 3, 0, 0.3]], { rot: 2 }],
+  ['animal_cat', 'cozy', 'idle', [[1, 3, 0, 0.1]], { rot: 1 }], ['chr_baker_a', 'cozy', 'work', [[6, 1, 0.6, 0.0]], { rot: 2 }],
+  ['chr_king_a', 'hall', 'sit', [[10, 2, 0.5, -0.6]], { rot: 0 }], ['chr_knight_a', 'hall', 'idle', [[11, 4, 0, 0.3]], { rot: 2 }],
+  ['chr_noble_a', 'hall', 'patrol', [[10, 4, 0, 0.2], [12, 3]]], ['animal_dog', 'hall', 'idle', [[11, 2, 0, 0.6]], { rot: 3 }],
+  ['chr_orient_merchant_b', 'riad', 'sit', [[1, 6, 0.3, 0.6]], { rot: 0 }], ['chr_orient_woman_b', 'riad', 'patrol', [[2, 7], [2, 9]]],
+  ['chr_kimono_woman_a', 'washitsu', 'idle', [[6, 7, 0.5, 0.2]], { rot: 3 }], ['chr_scholar_b', 'washitsu', 'patrol', [[5, 6], [7, 6]]],
+  ['chr_citizen_c', 'loft', 'sit', [[11, 9, 0.3, -0.25]], { rot: 2 }], ['chr_citizen_f_a', 'loft', 'patrol', [[9, 6], [11, 7], [9, 8]]],
+  ['animal_cat', 'loft', 'wander', [[10, 7]], { r: 0.8 }],
+];
+const DUNGEON_LIFE = [
+  ['enemy_skeleton_warrior', null, 'patrol', [[2, 3], [5, 3]]], ['enemy_skeleton_archer', null, 'idle', [[1, 5, 0.3]], { rot: 0 }],
+  ['enemy_skeleton_king', null, 'idle', [[4, 2, 0, 0.8]], { rot: 0 }], ['enemy_mummy', null, 'patrol', [[3, 1], [3, 5]]],
+  ['enemy_bat', null, 'fly', [[5, 2, 0, 0, 0.3]], { rot: 1 }], ['enemy_zombie', null, 'patrol', [[6, 1], [6, 5]]],
+  ['enemy_goblin', null, 'patrol', [[8, 2], [11, 3]]], ['enemy_goblin_shaman', null, 'idle', [[10, 1, 0, 0.4]], { rot: 0 }],
+  ['enemy_orc', null, 'idle', [[9, 4]], { rot: 1 }], ['enemy_spider_giant', null, 'patrol', [[8, 1], [11, 1]]],
+  ['enemy_spider', null, 'wander', [[12, 3]], { r: 0.8 }], ['enemy_bat', null, 'fly', [[9, 2, 0, 0, 0.6]], { rot: 3 }],
+  ['enemy_slime_green', null, 'patrol', [[1, 7], [7, 7]]], ['enemy_slime_blue', null, 'wander', [[4, 9]], { r: 1 }],
+  ['enemy_slime_lava', null, 'wander', [[6, 10]], { r: 0.8 }], ['enemy_zombie', null, 'patrol', [[1, 10], [7, 9]]],
+  ['enemy_cultist', null, 'idle', [[13, 10, 0, -0.6]], { rot: 0 }], ['enemy_cultist', null, 'idle', [[15, 10, 0, -0.3]], { rot: 3 }],
+  ['enemy_dark_knight', null, 'patrol', [[10, 7], [15, 7]]], ['enemy_wolf', null, 'idle', [[9, 9]], { rot: 1 }],
+  ['chr_adventurer_a', null, 'patrol', [[16, 9], [16, 7], [12, 8]]], ['chr_explorer_b', null, 'idle', [[16, 7, 0.4]], { rot: 3 }],
+];
+const HOUSE_LIFE = {
+  cozy: [['chr_villager_f_a', 'idle'], ['chr_child_a', 'wander'], ['animal_cat', 'idle']], hall: [['chr_noble_a', 'wander'], ['chr_guard_a', 'idle']],
+  riad: [['chr_orient_woman_a', 'wander'], ['chr_orient_merchant_a', 'idle']], washitsu: [['chr_kimono_woman_a', 'wander'], ['chr_scholar_a', 'idle']],
+  loft: [['chr_citizen_f_a', 'wander'], ['chr_citizen_b', 'idle'], ['animal_cat', 'wander']],
+};
+
+const CLIP_DE = { idle: 'Stehen', walk: 'Gehen', run: 'Rennen', work: 'Arbeiten', wave: 'Winken', attack: 'Angriff', sit: 'Sitzen', die: 'Fallen', eat: 'Fressen', peck: 'Picken', fly: 'Fliegen' };
+let lifeSeed = 1;
+const rnd = () => { lifeSeed = (lifeSeed * 16807) % 2147483647; return lifeSeed / 2147483647; };
+async function addLife(world, specs, yAt) {
+  world.userData.agents ??= [];
+  await Promise.all(specs.map(async ([id0, style, mode, pts, opt = {}]) => {
+    const id = assetById[id0] ? id0 : id0.replace(/^enemy_wolf$/, 'animal_wolf');
+    const a = assetById[id]; if (!a) return;
+    const o = await kit.spawn(id, { biome: style || undefined });
+    const P = pts.map(([i, j, dx = 0, dz = 0, y = 0]) => new THREE.Vector3(i * TS + dx, yAt(i, j) + y, j * TS + dz));
+    o.position.copy(P[0]); o.rotation.y = opt.yaw ?? (opt.rot ?? 0) * Math.PI / 2;
+    world.add(o);
+    const rig = catalog.characters.rigs[a.character.rig] || {};
+    const ag = { o, mode, P, home: P[0].clone(), k: 0, dir: 1, wait: rnd() * 2, r: opt.r ?? 1,
+      speed: (rig.walk_speed || 1) * Math.min(1, a.character.height / 1.8 + 0.25), rest: a.character.rig === 'quadruped' ? 'eat' : a.character.rig === 'bird' ? 'peck' : 'idle' };
+    if (mode === 'patrol' || mode === 'wander') { ag.target = mode === 'patrol' ? P[Math.min(1, P.length - 1)] : ag.home; kit.play(o, 'idle'); }
+    else kit.play(o, (a.rig.clips[mode] !== undefined) ? mode : 'idle');
+    o.userData.action && (o.userData.action.time = rnd() * o.userData.action.getClip().duration);
+    world.userData.agents.push(ag);
+  }));
+}
+function stepAgent(ag, dt) {
+  if (ag.mode !== 'patrol' && ag.mode !== 'wander') return;
+  const o = ag.o;
+  if (ag.wait > 0) {
+    ag.wait -= dt;
+    if (ag.wait <= 0) kit.play(o, 'walk');
+    return;
+  }
+  const d = new THREE.Vector3().subVectors(ag.target, o.position); d.y = 0;
+  const dist = d.length(), step = ag.speed * dt;
+  if (dist > 1e-3) {
+    const want = Math.atan2(d.x, d.z);
+    let dr = want - o.rotation.y; dr = Math.atan2(Math.sin(dr), Math.cos(dr));
+    o.rotation.y += dr * Math.min(1, dt * 6);
+  }
+  if (dist <= step) {
+    o.position.x = ag.target.x; o.position.z = ag.target.z; o.position.y = ag.target.y;
+    if (ag.mode === 'patrol') {
+      if (ag.k + ag.dir >= ag.P.length || ag.k + ag.dir < 0) ag.dir *= -1;
+      ag.k += ag.dir; ag.target = ag.P[ag.k];
+      ag.wait = 0.8 + rnd() * 2;
+    } else {
+      const a = rnd() * Math.PI * 2, rr = ag.r * (0.3 + rnd() * 0.7);
+      ag.target = ag.home.clone().add(new THREE.Vector3(Math.cos(a) * rr, 0, Math.sin(a) * rr));
+      ag.wait = 1.5 + rnd() * 3.5;
+    }
+    kit.play(o, ag.wait > 2.2 && ag.rest !== 'idle' ? ag.rest : 'idle');
+  } else {
+    o.position.addScaledVector(d, step / dist);
+    o.position.y += (ag.target.y - o.position.y) * Math.min(1, step / Math.max(dist, 1e-3));
+  }
+}
+function stepLife(dt) {
+  let any = false;
+  for (const w of Object.values(worlds)) if (w.visible && w.userData.agents) { any = true; for (const ag of w.userData.agents) stepAgent(ag, dt); }
+  if (shown.visible && shown.children.some(o => o.userData.mixer)) any = true;
+  return any;
+}
+
 // entering a house of the town: room map from the building's footprint, furnished
 async function enterHouse(i, j, level = 0) {
   const town = worlds.towns;
@@ -348,6 +494,16 @@ async function enterHouse(i, j, level = 0) {
   if (!r) return;
   if (worlds.house) { scene.remove(worlds.house); }
   worlds.house = await buildRoomWorld(null, [], r.text, true);
+  {
+    const [def, themes, levels] = parseRooms(r.text), g = levels[0], cells = [];
+    for (let jj = 0; jj < g.length; jj++) for (let ii = 0; ii < (g[jj] || []).length; ii++) if (g[jj][ii] && !g[jj][ii][2]) cells.push([ii, jj, themes[g[jj][ii][0]] ?? def]);
+    const th = cells[0]?.[2] ?? def, who = HOUSE_LIFE[th] || HOUSE_LIFE.cozy;
+    await addLife(worlds.house, who.slice(0, Math.max(1, Math.min(who.length, cells.length))).map(([id, m], k) => {
+      const [ci, cj] = cells[(k * 2 + 1) % cells.length];
+      return [id, th, m, [[ci, cj, (k % 2 ? 0.45 : -0.45), 0.35]], { r: 0.7, rot: (k + 2) % 4 }];
+    }), () => 0);
+    worlds.house.userData.agents.forEach(ag => { ag.o.userData.level = 0; });
+  }
   scene.add(worlds.house);
   houseLevel = Math.min(level, worlds.house.userData.levels - 1);
   await setMode('house');
@@ -377,7 +533,14 @@ async function getWorld(name) {
       : name === 'dungeon' ? await buildRoomWorld(shot.get('rooms') || 'dungeon_map.txt', shot.has('rooms') ? [] : DUNGEON_DECOR)
       : name === 'towns' ? await buildWorld('towns_map.txt', TOWN_DECOR, TOWN_CHIMNEYS)
       : await buildWorld(shot.get('map') || 'demo_map.txt', shot.has('map') ? [] : DECOR, shot.has('map') ? [] : CHIMNEYS);
-    scene.add(worlds[name]);
+    const w = worlds[name];
+    if (!shot.has('map') && !shot.has('rooms')) {
+      if (name === 'towns' || name === 'terrain') {
+        const g = w.userData.grid;
+        await addLife(w, name === 'towns' ? TOWN_LIFE : TERRAIN_LIFE, (i, j) => (g[j] && g[j][i] ? g[j][i][0] * LH : 0));
+      } else await addLife(w, name === 'interior' ? INTERIOR_LIFE : DUNGEON_LIFE, () => 0);
+    }
+    scene.add(w);
   }
   return worlds[name];
 }
@@ -389,6 +552,7 @@ const GROUPS = [
   ['Mauern', a => a.kit === 'fort'], ['Wahrzeichen', a => a.kit === 'landmark'],
   ['Dorf', a => ['village', 'camp', 'debris'].includes(a.kit) || (a.kit === 'building' && !/^(bld_|roof|dormer)/.test(a.id))],
   ['Räume', a => a.kit === 'room' && !a.id.endsWith('_ceiling')], ['Möbel', a => a.kit === 'furniture'], ['Dungeon', a => a.kit === 'dungeon'],
+  ['Figuren', a => a.kit === 'character'], ['Gegner', a => a.kit === 'enemy'], ['Tiere', a => a.kit === 'animal'],
 ];
 const shown = new THREE.Group(); scene.add(shown);
 const spawned = new Map();
@@ -401,7 +565,10 @@ async function show(ids) {
     }
     return spawned.get(id);
   }));
-  shown.clear(); objs.forEach(o => { o.scale.setScalar(1); o.rotation.set(0, 0, 0); shown.add(o); });
+  shown.clear(); objs.forEach(o => {
+    o.scale.setScalar(1); o.rotation.set(0, 0, 0); shown.add(o);
+    if (o.userData.kit.rig && !o.userData.action) kit.play(o, o.userData.kit.character?.hover ? 'fly' : 'idle');
+  });
   return objs;
 }
 let group = shot.get('kit') ? Number(shot.get('kit')) : 0;
@@ -414,7 +581,8 @@ async function layoutGrid() {
   const list = catalog.assets.filter(GROUPS[group][1]);
   const objs = await show(list.map(a => a.id));
   const size = a => Math.max(a.bounds.max[0] - a.bounds.min[0], a.bounds.max[2] - a.bounds.min[2]);
-  const cell = Math.max(3.4, Math.min(16, Math.max(...list.map(size)) + 1.2));
+  const figs = list.every(a => a.rig);
+  const cell = figs ? Math.max(1.3, Math.min(4, Math.max(...list.map(size)) + 0.5)) : Math.max(3.4, Math.min(16, Math.max(...list.map(size)) + 1.2));
   const cols = Math.max(3, Math.ceil(Math.sqrt(list.length * 1.6))), rows = Math.ceil(list.length / cols);
   objs.forEach((m, i) => {
     const c = i % cols, r = Math.floor(i / cols);
@@ -492,13 +660,32 @@ renderer.domElement.addEventListener('pointerup', e => {
   const canEnter = mode === 'towns' && piece && piece.cell && /^(bld_|roof_|dormer)/.test(piece.id) && !/_ruin/.test(piece.id);
   document.getElementById('info').innerHTML =
     `<b>${a.name}</b><span>${a.triangles} Dreiecke · ${sz} m${extra}</span><br><code>${a.file}</code>` +
+    (a.rig ? '<div id="clips" style="display:flex;flex-wrap:wrap;gap:5px;margin-top:8px"></div>' : '') +
     (canEnter ? '<br><button id="enter" style="margin-top:8px;border:0;border-radius:9px;padding:7px 12px;background:#22271f;color:#fff;font:inherit">Betreten</button>' : '');
   if (canEnter) document.getElementById('enter').onclick = () => enterHouse(piece.cell[0], piece.cell[1]);
+  if (a.rig) {
+    const box = document.getElementById('clips');
+    const agent = Object.values(worlds).flatMap(w => w.userData.agents || []).find(ag => ag.o === o);
+    for (const c of Object.keys(a.rig.clips)) {
+      const b = document.createElement('button'); b.textContent = CLIP_DE[c] || c;
+      b.style.cssText = 'border:0;border-radius:8px;padding:5px 9px;background:#e9ece4;font:inherit;font-size:12px';
+      b.onclick = () => { if (agent) agent.mode = c; kit.play(o, c); requestRender(); };
+      box.append(b);
+    }
+  }
 });
 
 let pending = false;
 function requestRender() { if (!pending) { pending = true; requestAnimationFrame(frame); } }
-function frame() { pending = false; if (controls.update()) requestRender(); renderer.render(scene, camera); }
+const clock = new THREE.Clock();
+function frame() {
+  pending = false;
+  const dt = Math.min(clock.getDelta(), 0.1);
+  const alive = stepLife(dt);
+  if (alive) kit.update(dt);
+  if (controls.update() || alive) requestRender();
+  renderer.render(scene, camera);
+}
 controls.addEventListener('change', requestRender);
 addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
@@ -522,7 +709,11 @@ else await setMode(shot.get('mode') || 'terrain');
 await setColorway(shot.get('cw') || 'summer');
 document.getElementById('loading').remove();
 if (shot.has('cam')) { const c = shot.get('cam').split(',').map(Number); camera.position.set(c[0], c[1], c[2]); controls.target.set(c[3] || 0, c[4] || 0, c[5] || 0); }
-if (shot.has('shot')) { controls.enableDamping = false; controls.update(); renderer.render(scene, camera); window.__ready = true; }
+if (shot.has('shot')) {
+  controls.enableDamping = false; controls.update();
+  for (let k = 0; k < Number(shot.get('t') || 12); k++) { stepLife(0.1); kit.update(0.1); }
+  renderer.render(scene, camera); window.__ready = true;
+}
 </script>
 </body>
 </html>

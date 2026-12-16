@@ -8,7 +8,11 @@
 //! commands.spawn((KitAsset::new("pine_tall"), Transform::from_xyz(2.0, 0.0, 0.0)));
 //! commands.spawn((KitAsset::new("rock_large").biome("desert"), Transform::default()));
 //! commands.insert_resource(Colorway::new("autumn")); // recolors every kit asset
+//! commands.spawn((KitAsset::new("chr_guard_a"), KitAnimation::new("walk"), Transform::default()));
 //! ```
+//!
+//! Rigged figures play `idle` by default; insert or change [`KitAnimation`] to switch clips
+//! (cross-faded). Clips are in place: move the entity yourself.
 use bevy::asset::io::Reader;
 use bevy::asset::{AssetLoader, LoadContext};
 use bevy::gltf::{GltfAssetLabel, GltfMaterialName};
@@ -70,6 +74,17 @@ pub struct CatalogEntry {
     pub triangles: u32,
     pub bounds: Bounds,
     pub collider: Option<ColliderInfo>,
+    /// Skeleton and animation clips of rigged figures (characters, enemies, animals).
+    #[serde(default)]
+    pub rig: Option<RigInfo>,
+}
+
+/// `rig` of a catalog entry: joint names and clips (name -> seconds), in glTF animation order.
+#[derive(Debug, Clone, Deserialize)]
+pub struct RigInfo {
+    pub joints: Vec<String>,
+    pub clips: HashMap<String, f32>,
+    pub clip_order: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -251,8 +266,10 @@ impl Plugin for LowpolyKitPlugin {
             .add_systems(Startup, move |mut commands: Commands, server: Res<AssetServer>| {
                 commands.insert_resource(Kit { catalog: server.load(path.clone()), base: base.clone() });
             })
-            .add_systems(Update, (spawn_kit_assets, apply_colorway).chain())
-            .add_observer(collect_materials);
+            .init_resource::<KitGraphs>()
+            .add_systems(Update, (spawn_kit_assets, apply_colorway, drive_animations).chain())
+            .add_observer(collect_materials)
+            .add_observer(link_animation_player);
     }
 }
 
@@ -285,6 +302,8 @@ fn spawn_kit_assets(
     catalogs: Res<Assets<KitCatalog>>,
     server: Res<AssetServer>,
     pending: Query<(Entity, &KitAsset), Without<KitSpawned>>,
+    mut graphs: ResMut<KitGraphs>,
+    mut graph_assets: ResMut<Assets<AnimationGraph>>,
 ) {
     let Some(kit) = kit else { return };
     let Some(catalog) = catalogs.get(&kit.catalog) else { return };
@@ -296,6 +315,19 @@ fn spawn_kit_assets(
             continue;
         };
         let scene = server.load(GltfAssetLabel::Scene(0).from_asset(kit.path(&entry.file)));
+        if let Some(rig) = &entry.rig {
+            let rig_graph = graphs.0.entry(entry.id.clone()).or_insert_with(|| {
+                let clips: Vec<Handle<AnimationClip>> = (0..rig.clip_order.len())
+                    .map(|i| server.load(GltfAssetLabel::Animation(i).from_asset(kit.path(&entry.file))))
+                    .collect();
+                let (graph, nodes) = AnimationGraph::from_clips(clips);
+                KitRig {
+                    graph: graph_assets.add(graph),
+                    nodes: rig.clip_order.iter().cloned().zip(nodes).collect(),
+                }
+            });
+            e.insert(rig_graph.clone());
+        }
         e.insert((WorldAssetRoot(scene), Name::new(entry.id.clone())));
         if let Some(c) = &entry.collider {
             e.insert(c.clone());
@@ -396,6 +428,86 @@ fn apply_colorway(
         if let Ok(mut e) = commands.get_entity(root) {
             e.insert(KitReady);
         }
+    }
+}
+
+// -------------------------------------------------------------- animation ---
+
+/// Clip to play on a rigged kit figure, e.g. `KitAnimation::new("walk")`. Changing it cross-fades.
+/// Clips: see the catalog entry's `rig.clips` (humans: idle, walk, run, work, wave, attack, sit, die).
+#[derive(Component, Debug, Clone, PartialEq)]
+pub struct KitAnimation {
+    pub clip: String,
+    /// Playback speed factor (1.0 = authored speed).
+    pub speed: f32,
+    /// Cross-fade time in seconds.
+    pub fade: f32,
+}
+
+impl KitAnimation {
+    pub fn new(clip: impl Into<String>) -> Self {
+        Self { clip: clip.into(), speed: 1.0, fade: 0.2 }
+    }
+    pub fn speed(mut self, speed: f32) -> Self {
+        self.speed = speed;
+        self
+    }
+}
+
+/// Animation graph of a rigged asset (one per asset id, shared by all its instances).
+#[derive(Component, Debug, Clone)]
+pub struct KitRig {
+    pub graph: Handle<AnimationGraph>,
+    pub nodes: HashMap<String, AnimationNodeIndex>,
+}
+
+#[derive(Resource, Default)]
+struct KitGraphs(HashMap<String, KitRig>);
+
+/// Entity carrying the `AnimationPlayer` of a spawned rigged figure (set on the kit root).
+#[derive(Component, Debug, Clone, Copy)]
+pub struct KitPlayer(pub Entity);
+
+#[derive(Component)]
+struct KitPlaying(String, f32);
+
+fn link_animation_player(
+    ev: On<WorldInstanceReady>,
+    mut commands: Commands,
+    rigs: Query<&KitRig>,
+    children: Query<&Children>,
+    players: Query<(), With<AnimationPlayer>>,
+) {
+    let root = ev.entity;
+    let Ok(rig) = rigs.get(root) else { return };
+    let Some(player) = std::iter::once(root).chain(children.iter_descendants(root)).find(|e| players.contains(*e)) else {
+        warn!("lowpoly-kit: rigged asset without AnimationPlayer");
+        return;
+    };
+    commands.entity(player).insert((AnimationGraphHandle(rig.graph.clone()), AnimationTransitions::new()));
+    commands.entity(root).insert(KitPlayer(player));
+}
+
+fn drive_animations(
+    mut commands: Commands,
+    roots: Query<(Entity, &KitRig, &KitPlayer, Option<&KitAnimation>, Option<&KitPlaying>)>,
+    mut players: Query<(&mut AnimationPlayer, &mut AnimationTransitions)>,
+) {
+    for (root, rig, player, want, playing) in &roots {
+        let want = want.cloned().unwrap_or_else(|| KitAnimation::new("idle"));
+        let Some(&node) = rig.nodes.get(&want.clip).or_else(|| rig.nodes.values().next()) else { continue };
+        let Ok((mut p, mut tr)) = players.get_mut(player.0) else { continue };
+        let same = playing.is_some_and(|k| k.0 == want.clip && k.1 == want.speed);
+        if same && p.animation(node).is_some() {
+            continue;
+        }
+        let fade = if playing.is_some() && !same { want.fade } else { 0.0 };
+        let active = tr.play(&mut p, node, std::time::Duration::from_secs_f32(fade));
+        active.set_speed(want.speed);
+        if want.clip != "die" {
+            active.repeat();
+        }
+        commands.entity(root).insert(KitPlaying(want.clip.clone(), want.speed));
     }
 }
 

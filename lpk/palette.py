@@ -25,7 +25,9 @@ NAMES = ["bark", "wood_light", "wood", "leaf_dark", "leaf", "leaf_light", "stone
          # 39+: buildings
          "wall", "wall_dark", "trim", "trim_dark", "roof", "roof_dark", "glass", "door", "plinth", "lamp",
          # 49+: world building styles (tiles, lacquer, cloth, paper)
-         "accent", "accent_dark", "cloth", "paper"]
+         "accent", "accent_dark", "cloth", "paper",
+         # 53+: people
+         "skin_light", "skin_mid", "skin_tan", "skin_dark", "hair_blond", "hair_brown", "hair_black", "hair_red", "hair_grey", "skin_green"]
 C = type("C", (), {n.upper(): i for i, n in enumerate(NAMES)})
 
 EMISSIVE = {C.FIRE, C.FIRE_CORE, C.LAVA, C.LAMP}
@@ -46,6 +48,8 @@ COLORWAYS = {
         "roof": "#b5543a", "roof_dark": "#94412d", "glass": "#3f5f7a", "door": "#7a4f30",
         "plinth": "#8f8a80", "lamp": "#ffcf6a",
         "accent": "#3f8fa0", "accent_dark": "#2f6a7a", "cloth": "#b84a4a", "paper": "#f3ead6",
+        "skin_light": "#f2cfb0", "skin_mid": "#d9a67c", "skin_tan": "#b07a52", "skin_dark": "#7a4f35",
+        "hair_blond": "#e0c070", "hair_brown": "#6a4430", "hair_black": "#2a2422", "hair_red": "#b0502a", "hair_grey": "#b8b4ae", "skin_green": "#7f9a4a",
     },
     "autumn": {
         "leaf_dark": "#2f5240", "leaf": "#d0702a", "leaf_light": "#e8b23a", "grass": "#9a9a4a",

@@ -258,6 +258,51 @@ Couchtisch, Stehlampe, Kühlschrank.
 Spinnennetz, Käfig, Goldhaufen, Altar, Feuerschale, Hebel, Statue, Leuchtpilze,
 Stalagmiten, Kristalle, Ratte, Schleimpfütze, Kistenstapel.
 
+## Figuren: Menschen, Gegner, Tiere
+
+Alle Figuren sind geriggt und animiert (starres Skinning: jede Fläche hängt an genau einem
+Gelenk, deshalb bleibt der Flat-Shading-Look beim Bewegen sauber). Ursprung zwischen den Füßen,
+Blickrichtung +Z. Die Clips laufen auf der Stelle, bewegt wird die Figur vom Spiel.
+
+| Kit | Rig | Clips |
+|---|---|---|
+| `character` | `human` (16 Gelenke) | idle, walk, run, work, wave, attack, sit, die |
+| `enemy` | `human`, `blob`, `bat`, `spider` | wie Mensch bzw. idle, walk, fly |
+| `animal` | `quadruped`, `bird`, `fish` | idle, walk, run, eat · idle, walk, peck, fly · idle, walk |
+
+**Menschen** (`chr_*`, je 2 bis 4 Varianten mit Haut- und Haarfarben der Region):
+Europa (Dorfbewohner, Bäuerin, Bauer, Schmied, Händler, Bäckerin, Wache, Ritter, Adlige, König,
+Mönch, Barde, Kinder, Alter), Norden (Wikinger, Jägerin), Orient (Basarhändler, Nomade,
+Dame im Schleier, Palastwache, Laternenverkäufer), Asien (Samurai, Kimono, Reisbauer,
+Wandermönch, Gelehrter, Ninja), Antike (Legionär, Bürger in Toga, Bürgerin), Moderne
+(Passanten, Bauarbeiter, Polizistin), Tropen (Fischer, Inselbewohnerin), Fantasy
+(Abenteurerin, Zauberer, Entdecker).
+
+**Gegner** (`enemy_*`): Skelett (Krieger, Schurke, König), Goblin, Goblin-Schamane, Ork,
+Kultist, Mumie, Zombie, Schwarzer Ritter, Schleim (3 Farben), Fledermaus, Spinne (normal, riesig).
+
+**Tiere** (`animal_*`): Hund, Hütehund, Katze, Schaf, Kuh, Pferd, Reitpferd, Schwein, Ziege,
+Kamel, Hirsch, Fuchs, Wolf, Bär, Eisbär, Hase, Wildschwein, Elefant, Huhn, Hahn, Ente, Krähe,
+Möwe, Papagei, Fisch, Koi, Tropenfisch.
+
+`catalog.json → characters` beschreibt Rigs, Clips und Laufgeschwindigkeiten (passend zur
+Schrittlänge der Clips), jeder Eintrag hat `rig.clips` (Name → Sekunden) und
+`character.{rig, role, region, height}`.
+
+```js
+const guard = await kit.spawn('chr_guard_a');
+kit.play(guard, 'walk');               // Überblendung vom aktuellen Clip
+renderer.setAnimationLoop(() => { kit.update(clock.getDelta()); renderer.render(scene, camera); });
+```
+
+```rust
+commands.spawn((KitAsset::new("chr_guard_a"), KitAnimation::new("walk"), Transform::default()));
+// Clip wechseln: KitAnimation ersetzen, der Adapter blendet über
+```
+
+Im Viewer laufen in Städten, Gelände, Innenräumen, betretenen Häusern und im Dungeon
+Bewohner, Händler, Wachen, Tiere und Gegner herum; ein Tipp auf eine Figur zeigt ihre Clips.
+
 ## Jahreszeiten
 
 Die Colorways `summer`, `autumn`, `winter` färben die Palette um. Zusätzlich hat jedes Modell

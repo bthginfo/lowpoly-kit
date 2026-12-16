@@ -11,6 +11,7 @@
 //   scene.add(await kit.buildRooms(roomMapText));               // interiors and dungeons
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { parseTerrain, resolveTerrain, parseBuildings, resolveBuildings, parseRooms, resolveRooms, buildingInterior, interiorComponents } from './lowpoly-kit-terrain.js';
 
 export { parseTerrain, resolveTerrain, parseBuildings, resolveBuildings, parseRooms, resolveRooms, buildingInterior, interiorComponents };
@@ -88,6 +89,7 @@ export async function loadKit(base = './', { fetchGlb } = {}) {
     return gltfCache.get(entry.id);
   }
 
+  const mixers = new Set();
   const kit = {
     catalog,
     entry: id => byId.get(id),
@@ -99,10 +101,13 @@ export async function loadKit(base = './', { fetchGlb } = {}) {
     async spawn(id, { shadows = true, biome = null, fringe = null } = {}) {
       const entry = byId.get(id);
       if (!entry) throw new Error(`lowpoly-kit: unknown asset '${id}'`);
-      const root = (await gltf(entry)).scene.clone(true);
+      const g = await gltf(entry);
+      const root = entry.rig ? SkeletonUtils.clone(g.scene) : g.scene.clone(true);
+      if (entry.rig) { root.userData.clips = g.animations; }
       const mats = new Set();
       root.traverse(o => {
         if (!o.isMesh) return;
+        if (o.isSkinnedMesh) o.frustumCulled = false;
         const name = o.material.name;
         o.castShadow = shadows && name !== 'water';
         o.receiveShadow = shadows;
@@ -115,6 +120,25 @@ export async function loadKit(base = './', { fetchGlb } = {}) {
       await paint(mats);
       return root;
     },
+
+    /** Play an animation clip of a rigged figure (idle, walk, run, work, wave, attack, sit, die,
+     *  eat, peck, fly ...). Cross-fades from the current clip. Call kit.update(dt) every frame. */
+    play(obj, name, { fade = 0.2, speed = 1, once = false } = {}) {
+      const clip = obj.userData.clips?.find(c => c.name === name);
+      if (!clip) return null;
+      if (!obj.userData.mixer) { obj.userData.mixer = new THREE.AnimationMixer(obj); mixers.add(obj.userData.mixer); }
+      const action = obj.userData.mixer.clipAction(clip);
+      action.reset(); action.timeScale = speed;
+      if (once || name === 'die') { action.setLoop(THREE.LoopOnce); action.clampWhenFinished = true; }
+      const prev = obj.userData.action;
+      action.play();
+      if (prev && prev !== action) prev.crossFadeTo(action, fade, false);
+      obj.userData.action = action;
+      return action;
+    },
+
+    /** Advance all playing animations. */
+    update(dt) { for (const m of mixers) m.update(dt); return mixers.size > 0; },
 
     /** Autotiled terrain (+ buildings after a '---' line) from map text. Returns a Group. */
     async buildTerrain(map, { shadows = true } = {}) {

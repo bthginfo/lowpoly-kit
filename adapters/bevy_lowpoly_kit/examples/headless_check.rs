@@ -45,6 +45,8 @@ fn run_check(
     assets: Query<(&KitAsset, Option<&ColliderInfo>, Has<KitReady>)>,
     mats: Query<&MeshMaterial3d<StandardMaterial>>,
     mut colorway: ResMut<Colorway>,
+    rigged: Query<(&KitAsset, Option<&KitPlayer>), With<KitRig>>,
+    players: Query<&AnimationPlayer>,
     mut exit: MessageWriter<AppExit>,
 ) {
     check.frames += 1;
@@ -96,7 +98,24 @@ fn run_check(
             let paths = palette_paths();
             assert!(paths.iter().all(|p| p.ends_with("autumn.png")), "expected autumn palette: {paths:?}");
             info!("colorway switch ok: {} materials now on autumn palette", paths.len());
-            println!("HEADLESS CHECK PASSED: {total} assets, {} materials", paths.len());
+            // rigged figures: player linked and a clip running
+            let mut animated = 0;
+            let mut missing = Vec::new();
+            for (asset, player) in &rigged {
+                match player.and_then(|p| players.get(p.0).ok()) {
+                    Some(p) if p.playing_animations().count() > 0 => animated += 1,
+                    _ => missing.push(asset.id.clone()),
+                }
+            }
+            if !missing.is_empty() {
+                if check.frames < f + 600 {
+                    return;
+                }
+                panic!("{} rigged figures without a playing clip, e.g. {:?}", missing.len(), &missing[..missing.len().min(5)]);
+            }
+            let expected = catalog.assets.iter().filter(|a| a.rig.is_some()).count();
+            assert_eq!(animated, expected, "rigged figures");
+            println!("HEADLESS CHECK PASSED: {total} assets, {} materials, {animated} animated figures", paths.len());
             exit.write(AppExit::Success);
         }
         _ => {}

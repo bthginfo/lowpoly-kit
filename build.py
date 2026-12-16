@@ -11,8 +11,9 @@ from lpk.geo import Mesh                          # noqa: E402
 from lpk.recipe import REGISTRY                   # noqa: E402
 import recipes.nature, recipes.props, recipes.terrain, recipes.terrain_props, recipes.biome_props  # noqa: E402,F401
 import recipes.buildings, recipes.building_props, recipes.landmarks, recipes.rooms, recipes.furniture  # noqa: E402,F401
+import recipes.characters  # noqa: E402,F401
 
-VERSION = "0.7.0"
+VERSION = "0.8.0"
 OUT = pathlib.Path(__file__).parent / "dist"
 
 
@@ -51,13 +52,14 @@ def main():
         for var in r["variants"]:
             params = {k: v for k, v in var.items() if k not in ("seed", "suffix")}
             res = r["fn"](np.random.default_rng(var["seed"]), **params)
-            extra = {}
+            extra, rig = {}, None
             if isinstance(res, dict):
+                rig = res.get("rig")
                 parts, collider, extra = res["parts"], res.get("collider", "aabb"), res.get("extras", {})
             else:
                 mesh, collider = res if isinstance(res, tuple) else (res, "aabb")
                 parts = [(mesh, "palette")]
-            parts = list(parts) + seasonal(r, var, parts)
+            parts = list(parts) + ([] if rig else seasonal(r, var, parts))
             allv = np.vstack([m.v for m, k in parts if len(m.v) and k not in ("snow", "leaves")])
             lo, hi = allv.min(0), allv.max(0)
             if collider == "aabb":
@@ -65,7 +67,11 @@ def main():
                             "size": (hi - lo).round(3).tolist()}
             vid = f"{r['id']}_{var['suffix']}" if var["suffix"] else r["id"]
             extras = {"id": vid, "kit": r["kit"], "collider": collider, **extra}
-            tris = gltf.write_glb(OUT / "models" / f"{vid}.glb", parts, vid, extras)
+            if rig:
+                extra = {**extra, "rig": {"joints": [j["name"] for j in rig["joints"]], "clips": {
+                    k: round(c["duration"], 3) for k, c in rig["clips"].items()}, "clip_order": list(rig["clips"])}}
+                extras["rig"] = extra["rig"]
+            tris = gltf.write_glb(OUT / "models" / f"{vid}.glb", parts, vid, extras, rig=rig)
             items.append({
                 "id": vid, "asset": r["id"], "name": f"{r['name']} ({var['suffix']})" if var["suffix"] else r["name"], "kit": r["kit"],
                 "tags": r["tags"], "file": f"models/{vid}.glb", "triangles": tris,
@@ -95,6 +101,7 @@ def main():
         "building": {"conventions": recipes.buildings.BUILDING, "roof": recipes.buildings.ROOF,
                      "fort": recipes.buildings.FORT},
         "rooms": recipes.rooms.ROOMS,
+        "characters": recipes.characters.CHARACTERS,
         "assets": items,
     }
     (OUT / "catalog.json").write_text(json.dumps(catalog, indent=2))

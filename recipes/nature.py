@@ -1,26 +1,107 @@
-"""Kit: nature. Trees, rocks, bushes, grass, mushrooms."""
+"""Kit: nature. Trees, rocks, bushes, grass, mushrooms.
+
+Detail pass: pines are stacks of drooping star-shaped branch skirts, oaks have root flares,
+visible limbs and a lumpy crown of many leaf clusters, rocks are chiselled with flat facets,
+strata and moss, bushes carry flowers or berries, grass is a tuft of curved blades.
+"""
 import math
+import numpy as np
 from lpk.geo import Mesh, merge, cylinder, icosphere, lathe
 from lpk.palette import C
 from lpk.recipe import asset, lerp
 
 
+# ------------------------------------------------------------------ helpers
+def _limb(p0, p1, r0, r1, color, n=5):
+    """Tapered cylinder between two points."""
+    p0, p1 = np.array(p0, float), np.array(p1, float)
+    ax = p1 - p0; L = float(np.linalg.norm(ax))
+    m = cylinder(r0, r1, L, n, color)
+    a = ax / L; y = np.array([0, 1.0, 0])
+    v = np.cross(y, a); s = np.linalg.norm(v); c = float(np.dot(y, a))
+    if s > 1e-9:
+        K = np.array([[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]])
+        R = np.eye(3) + K + K @ K * ((1 - c) / s ** 2)
+        m.v = m.v @ R.T
+    m.v += p0
+    return m
+
+
+def _trunk(rng, r0, r1, h, color=C.BARK, roots=4, n=7):
+    """Trunk with a flared foot and root wedges."""
+    prof = [(r0 * 1.45, 0), (r0 * 1.08, h * 0.07), (r0, h * 0.16), (lerp(r0, r1, 0.6), h * 0.6), (r1, h)]
+    t = lathe(prof, n, color, phase=rng.uniform(0, 1)).jitter(rng, r0 * 0.06, (1, 0.2, 1))
+    parts = [t]
+    for k in range(roots):
+        a = 2 * math.pi * (k + rng.uniform(-0.2, 0.2)) / roots
+        d = np.array((math.cos(a), 0, math.sin(a)))
+        parts.append(_limb(d * r0 * 0.4 + (0, h * 0.09, 0), d * r0 * 2.1 + (0, -0.02, 0), r0 * 0.38, r0 * 0.08, color, 4))
+    return parts
+
+
+def _skirt(rng, r, h, droop, n, col_top, col_under, inner=0.62):
+    """Pine branch tier: star cone, branch tips droop below the valleys."""
+    ph = rng.uniform(0, 2 * math.pi)
+    V = [(0, h, 0)]
+    for k in range(2 * n):
+        a = ph + math.pi * k / n
+        tip = k % 2 == 0
+        rr = r * (rng.uniform(0.92, 1.08) if tip else inner)
+        V.append((math.cos(a) * rr, (-droop if tip else 0.0) + rng.uniform(-0.02, 0.02), math.sin(a) * rr))
+    V.append((0, h * 0.18, 0))                                     # underside centre
+    F, Cc = [], []
+    m = 2 * n
+    for k in range(m):
+        a, b = 1 + k, 1 + (k + 1) % m
+        F.append((0, b, a)); Cc.append(col_top)
+        F.append((m + 1, a, b)); Cc.append(col_under)
+    mesh = Mesh(V, F, Cc)
+    # light-catching tips
+    nrm = mesh.face_normals()
+    cen = mesh.v[mesh.f].mean(1)
+    for i in range(0, len(F), 2):
+        if nrm[i][1] > 0.55 and rng.random() < 0.15:
+            mesh.c[i] = C.LEAF
+    return mesh
+
+
+def _chisel(m, rng, cuts=5):
+    """Flatten a blob with random planar cuts (crisp rock facets)."""
+    v = m.v.copy()
+    cen = v.mean(0)
+    for _ in range(cuts):
+        nrm = rng.normal(size=3); nrm[1] = abs(nrm[1]) * 0.6 + 0.2 if rng.random() < 0.5 else nrm[1]
+        nrm /= np.linalg.norm(nrm)
+        d = (v - cen) @ nrm
+        lim = np.quantile(d, rng.uniform(0.72, 0.88))
+        over = d > lim
+        v[over] -= np.outer(d[over] - lim, nrm)
+    out = m.copy(); out.v = v
+    return out
+
+
+# ------------------------------------------------------------------ trees
 @asset("pine", "nature", ["tree", "conifer"], [
-    {"seed": 1, "height": 3.2, "tiers": 3, "suffix": "small"},
-    {"seed": 2, "height": 4.5, "tiers": 4, "suffix": "medium"},
-    {"seed": 3, "height": 6.0, "tiers": 5, "suffix": "tall"},
+    {"seed": 1, "height": 3.2, "tiers": 4, "suffix": "small"},
+    {"seed": 2, "height": 4.5, "tiers": 5, "suffix": "medium"},
+    {"seed": 3, "height": 6.0, "tiers": 6, "suffix": "tall"},
 ])
 def pine(rng, height=4.5, tiers=4):
-    trunk_h = height * 0.22
-    parts = [cylinder(0.16, 0.08, trunk_h + 0.4, 6, C.BARK).jitter(rng, 0.015)]
+    trunk_h = height * 0.2
+    parts = _trunk(rng, 0.15, 0.06, height * 0.8, roots=3)
     crown = height - trunk_h
-    th = crown / tiers * 1.7
     for i in range(tiers):
         t = i / max(tiers - 1, 1)
-        r = lerp(height * 0.27, height * 0.13, t) * rng.uniform(0.92, 1.08)
-        y = trunk_h + t * (crown - th)
-        cone = cylinder(r, 0, th, 7, C.LEAF_DARK).jitter(rng, r * 0.07, (1, 0.25, 1))
-        parts.append(cone.rot("y", rng.uniform(0, 360)).move(y=y))
+        r = lerp(height * 0.29, height * 0.1, t ** 0.9) * rng.uniform(0.93, 1.07)
+        th = crown / tiers * 1.55
+        y = trunk_h + t * (crown - th * 0.9)
+        sk = _skirt(rng, r, th, r * 0.28, 7 if r > 0.6 else 6, C.LEAF_DARK, C.BARK if i == 0 else C.LEAF_DARK)
+        parts.append(sk.rot("y", rng.uniform(0, 360)).move(rng.uniform(-0.03, 0.03), y, rng.uniform(-0.03, 0.03)))
+    parts.append(lathe([(0.05, 0), (0.0, height * 0.09)], 4, C.LEAF_DARK).move(0, height * 0.97, 0))
+    # a few cones hanging under the lowest tier
+    for _ in range(3):
+        a = rng.uniform(0, 2 * math.pi); d = height * rng.uniform(0.1, 0.18)
+        parts.append(icosphere(0.045, 0, C.WOOD).scale(1, 1.6, 1).move(math.cos(a) * d, trunk_h + 0.05, math.sin(a) * d))
     return merge(*parts), {"shape": "cylinder", "radius": 0.16, "height": height}
 
 
@@ -30,35 +111,83 @@ def pine(rng, height=4.5, tiers=4):
     {"seed": 6, "height": 5.2, "suffix": "c"},
 ])
 def oak(rng, height=4.4):
-    trunk = cylinder(0.24, 0.13, height * 0.55, 6, C.BARK).jitter(rng, 0.02)
-    parts = [trunk]
-    for side in (-1, 1):
-        b = cylinder(0.09, 0.05, height * 0.25, 5, C.BARK).rot("z", side * rng.uniform(30, 45))
-        parts.append(b.rot("y", rng.uniform(0, 180)).move(y=height * 0.35))
-    cy = height * 0.66
-    n = int(rng.integers(4, 6))
-    for k in range(n):
-        r = height * rng.uniform(0.17, 0.24)
-        a = 2 * math.pi * k / n + rng.uniform(-0.3, 0.3)
-        d = height * 0.16 if k else 0
-        blob = icosphere(r, 1, C.LEAF).scale(1, 0.85, 1).jitter(rng, r * 0.09)
-        y = cy + rng.uniform(-0.05, 0.12) * height + (height * 0.08 if k == 0 else 0)
-        parts.append(blob.move(math.cos(a) * d, y, math.sin(a) * d))
+    trunk_h = height * 0.42
+    parts = _trunk(rng, 0.27, 0.17, trunk_h, roots=5, n=8)
+    top = np.array((rng.uniform(-0.05, 0.05), trunk_h, rng.uniform(-0.05, 0.05)))
+    parts.append(_limb((0, trunk_h * 0.9, 0), top + (0, height * 0.12, 0), 0.15, 0.1, C.BARK, 6))
+    cy = height * 0.64
+    crown_r = height * 0.36
+    leaves = []
+    nb = int(rng.integers(3, 5))
+    for k in range(nb):                                      # main limbs, each ending in a leaf mass
+        a = 2 * math.pi * (k + rng.uniform(-0.25, 0.25)) / nb
+        end = np.array((math.cos(a) * crown_r * 0.62, cy + rng.uniform(-0.05, 0.15) * height, math.sin(a) * crown_r * 0.62))
+        start = np.array((0, trunk_h * rng.uniform(0.8, 1.0), 0))
+        parts.append(_limb(start, end, 0.11, 0.045, C.BARK))
+        mid = (start + end) / 2 + (0, 0.1, 0)
+        twig_end = mid + (math.cos(a + 1.2) * 0.35, 0.35, math.sin(a + 1.2) * 0.35)
+        parts.append(_limb(mid, twig_end, 0.035, 0.015, C.BARK, 4))
+        leaves.append((end, crown_r * rng.uniform(0.5, 0.62)))
+        leaves.append((twig_end + (0, 0.05, 0), crown_r * rng.uniform(0.3, 0.4)))
+    leaves.append((np.array((0, cy + height * 0.12, 0)), crown_r * 0.68))
+    for _ in range(int(rng.integers(5, 8))):                 # filler clusters on the surface
+        a = rng.uniform(0, 2 * math.pi); e = rng.uniform(-0.3, 0.9)
+        p = np.array((math.cos(a) * math.cos(e) * crown_r * 0.9, cy + math.sin(e) * crown_r * 0.6 + height * 0.05, math.sin(a) * math.cos(e) * crown_r * 0.9))
+        leaves.append((p, crown_r * rng.uniform(0.25, 0.38)))
+    for p, r in leaves:
+        blob = icosphere(r, 1, C.LEAF).scale(1, 0.82, 1).jitter(rng, r * 0.12).rot("y", rng.uniform(0, 360))
+        shade = rng.random()
+        nrm = blob.face_normals()
+        up = nrm[:, 1]
+        blob.c[:] = C.LEAF
+        blob.c[up > (0.35 if shade > 0.4 else 0.6)] = C.LEAF_LIGHT
+        blob.c[up < -0.55] = C.LEAF_DARK
+        parts.append(blob.move(*p))
     m = merge(*parts)
-    leaf_faces = m.c != C.BARK
-    nrm = m.face_normals()
-    m.c[leaf_faces] = C.LEAF
-    m.c[leaf_faces & (nrm[:, 1] > 0.45)] = C.LEAF_LIGHT
-    m.c[leaf_faces & (nrm[:, 1] < -0.5)] = C.LEAF_DARK
     return m.ground(), {"shape": "cylinder", "radius": 0.24, "height": height}
 
 
-def _rock(rng, size):
+# ------------------------------------------------------------------ rocks
+def _rock(rng, size, moss=True):
     r = size / 2
-    m = icosphere(r, 1).scale(1, rng.uniform(0.55, 0.8), rng.uniform(0.75, 1.0))
-    m = m.jitter(rng, r * 0.16).rot("y", rng.uniform(0, 360))
-    m = m.paint(lambda n, c: C.STONE_LIGHT if n[1] > 0.55 else (C.STONE_DARK if n[1] < -0.2 else C.STONE))
-    return m.ground(sink=size * 0.06)
+    m = icosphere(r, 2 if size > 0.9 else 1).scale(1, rng.uniform(0.6, 0.85), rng.uniform(0.75, 1.0))
+    m = m.jitter(rng, r * 0.1)
+    m = _chisel(m, rng, cuts=int(rng.integers(4, 8)))
+    m = m.rot("y", rng.uniform(0, 360)).rot("z", rng.uniform(-8, 8))
+    lo, hi = m.v[:, 1].min(), m.v[:, 1].max()
+    band = rng.uniform(0.25, 0.45)
+    mossy = moss and size >= 0.5
+
+    def col(n, c):
+        h = (c[1] - lo) / max(hi - lo, 1e-6)
+        if mossy and n[1] > 0.72 and h > 0.55:
+            return C.CLIFF_MOSS
+        if n[1] > 0.5:
+            return C.STONE_LIGHT
+        if n[1] < -0.2:
+            return C.STONE_DARK
+        return C.STONE_DARK if abs(h - band) < 0.06 else C.STONE        # a darker stratum line
+    m = m.paint(col)
+    return m.ground(sink=size * 0.08)
+
+
+def _pebbles(rng, n, rad, s=0.08):
+    out = []
+    for _ in range(n):
+        a = rng.uniform(0, 2 * math.pi); d = rad * rng.uniform(0.8, 1.3)
+        sz = s * rng.uniform(0.6, 1.3)
+        out.append(icosphere(sz, 0, C.STONE if rng.random() < 0.6 else C.STONE_LIGHT).scale(1, 0.6, 1)
+                   .rot("y", rng.uniform(0, 90)).move(math.cos(a) * d, sz * 0.2, math.sin(a) * d))
+    return out
+
+
+def _tuft(rng, at, n=5, h=0.22, color=C.GRASS):
+    out = []
+    for _ in range(n):
+        hh = h * rng.uniform(0.6, 1.1)
+        b = cylinder(0.025, 0, hh, 3, color).rot("x", rng.uniform(-25, 25)).rot("z", rng.uniform(-25, 25))
+        out.append(b.rot("y", rng.uniform(0, 360)).move(at[0] + rng.uniform(-0.05, 0.05), at[1], at[2] + rng.uniform(-0.05, 0.05)))
+    return out
 
 
 @asset("rock", "nature", ["rock", "stone"], [
@@ -67,7 +196,13 @@ def _rock(rng, size):
     {"seed": 9, "size": 1.8, "suffix": "large"},
 ])
 def rock(rng, size=1.0):
-    return _rock(rng, size)
+    parts = [_rock(rng, size)]
+    parts += _pebbles(rng, int(2 + size * 3), size * 0.55, 0.05 + size * 0.03)
+    if size >= 1.0:
+        for k in range(2):
+            a = rng.uniform(0, 2 * math.pi)
+            parts += _tuft(rng, (math.cos(a) * size * 0.5, 0, math.sin(a) * size * 0.45), n=5, h=0.2)
+    return merge(*parts)
 
 
 @asset("rock_cluster", "nature", ["rock", "stone", "group"], [
@@ -75,25 +210,43 @@ def rock(rng, size=1.0):
 ])
 def rock_cluster(rng):
     parts = [_rock(rng, 1.2)]
-    for k in range(int(rng.integers(3, 5))):
-        a = rng.uniform(0, 2 * math.pi); d = rng.uniform(0.6, 0.9)
+    for k in range(int(rng.integers(3, 6))):
+        a = rng.uniform(0, 2 * math.pi); d = rng.uniform(0.6, 0.95)
         parts.append(_rock(rng, rng.uniform(0.3, 0.6)).move(math.cos(a) * d, 0, math.sin(a) * d))
+    parts += _pebbles(rng, 6, 1.1)
+    parts += _tuft(rng, (0.4, 0, -0.7), 6) + _tuft(rng, (-0.7, 0, 0.3), 5)
     return merge(*parts)
 
 
+# ------------------------------------------------------------------ plants
 @asset("bush", "nature", ["bush", "plant"], [
     {"seed": 12, "suffix": "a"}, {"seed": 13, "suffix": "b"}, {"seed": 14, "suffix": "c"},
 ])
 def bush(rng):
     parts = []
-    for k in range(int(rng.integers(3, 5))):
-        r = rng.uniform(0.32, 0.48)
-        a = rng.uniform(0, 2 * math.pi); d = rng.uniform(0, 0.35) if k else 0
-        parts.append(icosphere(r, 1).scale(1, 0.78, 1).jitter(rng, r * 0.1)
-                     .move(math.cos(a) * d, r * 0.55, math.sin(a) * d))
+    n = int(rng.integers(5, 8))
+    for k in range(n):
+        r = rng.uniform(0.22, 0.42) if k else 0.45
+        a = rng.uniform(0, 2 * math.pi); d = rng.uniform(0.2, 0.42) if k else 0
+        parts.append(icosphere(r, 1).scale(1, 0.8, 1).jitter(rng, r * 0.12)
+                     .move(math.cos(a) * d, r * 0.62 + (0.08 if k == 0 else 0), math.sin(a) * d))
     m = merge(*parts)
-    m = m.paint(lambda n, c: C.LEAF_LIGHT if n[1] > 0.5 else (C.LEAF_DARK if n[1] < -0.3 else C.LEAF))
-    return m.ground(sink=0.04)
+    m = m.paint(lambda n, c: C.LEAF_LIGHT if n[1] > 0.55 else (C.LEAF_DARK if n[1] < -0.2 else C.LEAF))
+    deco = []
+    kind = rng.integers(0, 3)                         # 0: berries, 1: white blossoms, 2: plain with twigs
+    cen = m.v[m.f].mean(1); nrm = m.face_normals()
+    cand = np.where(nrm[:, 1] > -0.1)[0]
+    for i in rng.choice(cand, size=min(len(cand), 14 if kind < 2 else 0), replace=False):
+        p = cen[i] + nrm[i] * 0.02
+        if kind == 0:
+            deco.append(icosphere(0.035, 0, C.RED).move(*p))
+        else:
+            deco.append(icosphere(0.04, 0, C.FLOWER_WHITE).scale(1, 0.5, 1).move(*p))
+            deco.append(icosphere(0.015, 0, C.FLOWER_YELLOW).move(*(p + (0, 0.02, 0))))
+    for _ in range(3 if kind == 2 else 1):
+        a = rng.uniform(0, 2 * math.pi)
+        deco.append(_limb((math.cos(a) * 0.1, 0.0, math.sin(a) * 0.1), (math.cos(a) * 0.3, 0.35, math.sin(a) * 0.3), 0.025, 0.01, C.BARK, 4))
+    return merge(m, *deco).ground(sink=0.04)
 
 
 @asset("grass", "nature", ["grass", "plant", "decal"], [
@@ -101,23 +254,34 @@ def bush(rng):
 ])
 def grass(rng):
     parts = []
-    for _ in range(int(rng.integers(6, 9))):
-        h = rng.uniform(0.25, 0.45)
-        blade = cylinder(0.035, 0, h, 3, C.GRASS).rot("x", rng.uniform(-22, 22)).rot("z", rng.uniform(-22, 22))
-        a = rng.uniform(0, 2 * math.pi); d = rng.uniform(0, 0.12)
+    for _ in range(int(rng.integers(12, 17))):
+        h = rng.uniform(0.2, 0.48)
+        lean = rng.uniform(-30, 30)
+        col = C.GRASS if rng.random() < 0.7 else (C.LEAF_LIGHT if rng.random() < 0.6 else C.LEAF)
+        low = cylinder(0.03, 0.018, h * 0.55, 3, col)
+        up = cylinder(0.018, 0, h * 0.5, 3, col).rot("x", lean * 0.8).move(0, h * 0.52, 0)
+        blade = merge(low, up).rot("x", lean * 0.4).rot("z", rng.uniform(-15, 15))
+        a = rng.uniform(0, 2 * math.pi); d = rng.uniform(0, 0.16)
         parts.append(blade.rot("y", rng.uniform(0, 360)).move(math.cos(a) * d, 0, math.sin(a) * d))
+    for _ in range(int(rng.integers(1, 3))):          # seed heads
+        h = rng.uniform(0.45, 0.6); a = rng.uniform(0, 2 * math.pi); d = rng.uniform(0, 0.1)
+        x, z = math.cos(a) * d, math.sin(a) * d
+        parts.append(_limb((x, 0, z), (x * 1.6, h, z * 1.6), 0.008, 0.006, C.GRASS, 3))
+        parts.append(icosphere(0.022, 0, C.CREAM).scale(1, 2.2, 1).move(x * 1.6, h + 0.03, z * 1.6))
     return merge(*parts), None
 
 
 def _mushroom(rng, s):
-    stem = lathe([(0.055, 0), (0.045, 0.16), (0.04, 0.2)], 8, C.CREAM)
-    cap = lathe([(0.035, 0.17), (0.16, 0.18), (0.155, 0.23), (0.1, 0.29), (0, 0.315)], 8, C.RED)
+    stem = lathe([(0.058, 0), (0.045, 0.06), (0.042, 0.16), (0.04, 0.2)], 8, C.CREAM)
+    ring = lathe([(0.042, 0.13), (0.06, 0.12), (0.06, 0.135), (0.042, 0.14)], 8, C.FLOWER_WHITE)
+    cap = lathe([(0.035, 0.17), (0.16, 0.18), (0.158, 0.23), (0.1, 0.29), (0, 0.315)], 9, C.RED)
     cap = cap.paint(lambda n, c: C.CREAM if n[1] < -0.3 else None)
     spots = []
-    for k in range(5):
-        a = 2 * math.pi * k / 5 + rng.uniform(-0.3, 0.3)
-        spots.append(icosphere(0.022, 0, C.SNOW).scale(1, 0.5, 1).move(math.cos(a) * 0.11, 0.27, math.sin(a) * 0.11))
-    m = merge(stem, cap.jitter(rng, 0.006), *spots)
+    for k in range(7):
+        a = 2 * math.pi * k / 7 + rng.uniform(-0.3, 0.3)
+        rr = 0.12 if k % 2 else 0.07
+        spots.append(icosphere(0.022, 0, C.SNOW).scale(1, 0.45, 1).move(math.cos(a) * rr, 0.25 + (0.035 if rr < 0.1 else 0), math.sin(a) * rr))
+    m = merge(stem, ring, cap.jitter(rng, 0.006), *spots)
     return m.rot("z", rng.uniform(-8, 8)).scale(s)
 
 
@@ -129,4 +293,5 @@ def mushroom(rng, count=1):
     for k in range(count - 1):
         a = rng.uniform(0, 2 * math.pi)
         parts.append(_mushroom(rng, rng.uniform(0.55, 0.75)).move(math.cos(a) * 0.2, 0, math.sin(a) * 0.2))
+    parts += _tuft(rng, (0.12, 0, 0.1), 4, 0.15)
     return merge(*parts), None

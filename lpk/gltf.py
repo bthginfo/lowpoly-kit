@@ -18,16 +18,23 @@ def _pad(b, fill=b"\0"):
     return b + fill * (-len(b) % 4)
 
 
-def write_glb(path, parts, name, extras, colorway="summer"):
-    """parts: Mesh, or list of (Mesh, "palette" | "water"). Returns triangle count."""
+def write_glb(path, parts, name, extras, colorway="summer", rig=None):
+    """parts: Mesh, or list of (Mesh, "palette" | "water"). Returns triangle count.
+
+    rig (optional, skinned characters): {"joints": [{"name", "parent" (index or -1), "head" (x, y, z)}],
+    "face_joint": [joint index per face of parts[0]] (rigid skinning), "clips": {name: {"duration",
+    "tracks": {joint: {"rotation": [(t, (x, y, z, w))], "translation": [(t, (dx, dy, dz))]}}}}}.
+    Translations are offsets from the joint's rest position."""
     if not isinstance(parts, list):
         parts = [(parts, "palette")]
-    clean = []
-    for m, k in parts:
+    clean, fjoint = [], None
+    for pi, (m, k) in enumerate(parts):
         if len(m.f):
             t = m.v[m.f]
             area = np.linalg.norm(np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]), axis=1)
             keep = area > 1e-9
+            if rig and pi == 0:
+                fjoint = np.asarray(rig["face_joint"])[keep]
             m = type(m)(m.v, m.f[keep], m.c[keep])
         if len(m.f):
             clean.append((m, k))
@@ -64,8 +71,18 @@ def write_glb(path, parts, name, extras, colorway="summer"):
             {"bufferView": add_view(idx.tobytes(), 34963),
              "componentType": 5123 if idx.dtype == np.uint16 else 5125, "count": n, "type": "SCALAR"},
         ]
-        prims.append({"attributes": {"POSITION": a0, "NORMAL": a0 + 1, "TEXCOORD_0": a0 + 2},
-                      "indices": a0 + 3, "material": kinds.index(kind)})
+        prim = {"attributes": {"POSITION": a0, "NORMAL": a0 + 1, "TEXCOORD_0": a0 + 2},
+                "indices": a0 + 3, "material": kinds.index(kind)}
+        if rig:
+            fj = fjoint if (mesh is parts[0][0]) else np.zeros(len(mesh.f), int)
+            jnt = np.zeros((n, 4), np.uint8); jnt[:, 0] = np.repeat(fj, 3)
+            wgt = np.zeros((n, 4), np.uint8); wgt[:, 0] = 255
+            accessors += [
+                {"bufferView": add_view(jnt.tobytes(), 34962), "componentType": 5121, "count": n, "type": "VEC4"},
+                {"bufferView": add_view(wgt.tobytes(), 34962), "componentType": 5121, "normalized": True, "count": n, "type": "VEC4"}]
+            prim["attributes"]["JOINTS_0"] = len(accessors) - 2
+            prim["attributes"]["WEIGHTS_0"] = len(accessors) - 1
+        prims.append(prim)
         tris_total += len(mesh.f)
 
     images = [{"bufferView": add_view(palette.png(colorway)), "mimeType": "image/png", "name": "palette"}]
@@ -95,6 +112,56 @@ def write_glb(path, parts, name, extras, colorway="summer"):
             raise ValueError(k)
         materials.append(m)
 
+    nodes = [{"name": name, "mesh": 0, "extras": extras}]
+    skins, animations = None, None
+    if rig:
+        J = rig["joints"]
+        heads = [np.array(j["head"], float) for j in J]
+        nodes = [{"name": name, "children": [1, 2], "extras": extras}, {"name": name + "_mesh", "mesh": 0, "skin": 0}]
+        jbase = len(nodes)
+        for i, j in enumerate(J):
+            rel = heads[i] - (heads[j["parent"]] if j["parent"] >= 0 else 0)
+            nd = {"name": j["name"], "translation": [round(float(v), 5) for v in rel]}
+            kids = [jbase + c for c, jj in enumerate(J) if jj["parent"] == i]
+            if kids:
+                nd["children"] = kids
+            nodes.append(nd)
+        roots = [jbase + i for i, j in enumerate(J) if j["parent"] < 0]
+        nodes[0]["children"] = [1] + roots
+        ibm = np.zeros((len(J), 4, 4), np.float32)
+        for i, h in enumerate(heads):
+            m4 = np.eye(4, dtype=np.float32); m4[:3, 3] = -h
+            ibm[i] = m4.T                                     # column-major
+        accessors.append({"bufferView": add_view(ibm.tobytes()), "componentType": 5126, "count": len(J), "type": "MAT4"})
+        skins = [{"joints": [jbase + i for i in range(len(J))], "inverseBindMatrices": len(accessors) - 1,
+                  "skeleton": roots[0]}]
+        index = {j["name"]: i for i, j in enumerate(J)}
+        animations = []
+        for cname, clip in rig["clips"].items():
+            samplers, channels = [], []
+            for jname, tr in clip["tracks"].items():
+                ji = index[jname]
+                for path_, keys in tr.items():
+                    if not keys:
+                        continue
+                    ts = np.array([k[0] for k in keys], np.float32)
+                    if path_ == "rotation":
+                        vals = np.array([k[1] for k in keys], np.float32)
+                        typ = "VEC4"
+                    elif path_ == "scale":
+                        vals = np.array([k[1] for k in keys], np.float32)
+                        typ = "VEC3"
+                    else:
+                        rest = heads[ji] - (heads[J[ji]["parent"]] if J[ji]["parent"] >= 0 else 0)
+                        vals = (np.array([k[1] for k in keys], np.float32) + rest).astype(np.float32)
+                        typ = "VEC3"
+                    accessors.append({"bufferView": add_view(ts.tobytes()), "componentType": 5126, "count": len(ts),
+                                      "type": "SCALAR", "min": [float(ts.min())], "max": [float(ts.max())]})
+                    accessors.append({"bufferView": add_view(vals.tobytes()), "componentType": 5126, "count": len(ts), "type": typ})
+                    samplers.append({"input": len(accessors) - 2, "output": len(accessors) - 1, "interpolation": "LINEAR"})
+                    channels.append({"sampler": len(samplers) - 1, "target": {"node": jbase + ji, "path": path_}})
+            animations.append({"name": cname, "samplers": samplers, "channels": channels})
+
     buf, off = b"", 0
     for b, v in zip(blobs, views):
         v["byteOffset"] = off
@@ -103,13 +170,17 @@ def write_glb(path, parts, name, extras, colorway="summer"):
     gltf = {
         "asset": {"version": "2.0", "generator": "lowpoly-kit"},
         "scene": 0, "scenes": [{"nodes": [0]}],
-        "nodes": [{"name": name, "mesh": 0, "extras": extras}],
+        "nodes": nodes,
         "meshes": [{"name": name, "primitives": prims}],
         "materials": materials, "textures": textures, "images": images,
         "samplers": [{"magFilter": 9728, "minFilter": 9728, "wrapS": 33071, "wrapT": 33071}],
         "accessors": accessors, "bufferViews": views,
         "buffers": [{"byteLength": len(buf)}],
     }
+    if skins:
+        gltf["skins"] = skins
+    if animations:
+        gltf["animations"] = animations
     js = _pad(json.dumps(gltf, separators=(",", ":")).encode(), b" ")
     total = 12 + 8 + len(js) + 8 + len(buf)
     with open(path, "wb") as fh:

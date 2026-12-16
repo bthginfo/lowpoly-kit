@@ -6,6 +6,7 @@ from lpk.geo import Mesh, merge, box, cylinder, icosphere, lathe
 from lpk.palette import C
 from lpk.recipe import asset
 from lpk.terrain import WATER_Y, BED_Y
+from recipes.nature import _limb, _skirt, _trunk, _tuft, _pebbles
 
 
 def ribbed(m, a=C.CACTUS, b=C.CACTUS_DARK, n=7):
@@ -28,72 +29,101 @@ def dome(r, seg, color):
 ], name="Kaktus")
 def cactus(rng, arms=2, height=2.0):
     r = 0.17
-    parts = [cylinder(r, r * 0.95, height, 8, C.CACTUS), dome(r * 0.95, 8, C.CACTUS).move(y=height)]
+    parts = [lathe([(r * 1.05, 0), (r, 0.12), (r * 0.97, height)], 10, C.CACTUS), dome(r * 0.97, 10, C.CACTUS).move(y=height)]
+    limbs = [((0, 0, 0), (0, height, 0), r)]
     for k in range(arms):
         side = 1 if k == 0 else -1
         y = height * rng.uniform(0.38, 0.55)
         ar = r * 0.68
         stub_len = rng.uniform(0.28, 0.36)
-        stub = cylinder(ar, ar, stub_len, 8, C.CACTUS).rot("z", -90 * side).move(y=y)
+        stub = cylinder(ar, ar, stub_len, 10, C.CACTUS).rot("z", -90 * side).move(y=y)
         up_h = rng.uniform(0.45, 0.75)
-        up = cylinder(ar, ar * 0.95, up_h, 8, C.CACTUS).move(side * (stub_len + r * 0.3), y - ar * 0.2, 0)
-        cap = dome(ar * 0.95, 8, C.CACTUS).move(side * (stub_len + r * 0.3), y - ar * 0.2 + up_h, 0)
-        elbow = icosphere(ar * 1.02, 1, C.CACTUS).move(side * (stub_len + r * 0.3), y, 0)
+        x = side * (stub_len + r * 0.3)
+        up = cylinder(ar, ar * 0.95, up_h, 10, C.CACTUS).move(x, y - ar * 0.2, 0)
+        cap = dome(ar * 0.95, 10, C.CACTUS).move(x, y - ar * 0.2 + up_h, 0)
+        elbow = icosphere(ar * 1.02, 1, C.CACTUS).move(x, y, 0)
         parts += [stub, up, cap, elbow]
-    m = ribbed(merge(*parts)).rot("y", rng.uniform(0, 360))
-    return m, {"shape": "cylinder", "radius": 0.2, "height": height}
+        limbs.append(((x, y, 0), (x, y + up_h, 0), ar))
+        if rng.random() < 0.7:                                         # a flower on the arm
+            parts += _flower(rng, (x, y - ar * 0.2 + up_h + ar * 0.85, 0), 0.06)
+    m = ribbed(merge(*parts), n=10)
+    spines = []
+    for (x0, y0, z0), (x1, y1, z1), rr in limbs:                       # spine tufts along the ribs
+        for j in range(int((y1 - y0) / 0.16)):
+            yy = y0 + 0.12 + j * 0.16
+            for k in range(5):
+                a = 2 * math.pi * (k + (j % 2) * 0.5) / 5
+                p = np.array((x0 + math.cos(a) * rr * 1.02, yy, z0 + math.sin(a) * rr * 1.02))
+                spines.append(lathe([(0.008, 0), (0.0, 0.04)], 3, C.CREAM).rot("z", -90).rot("y", -math.degrees(a)).move(*p))
+    parts = [m] + spines + _flower(rng, (0, height + r * 0.9, 0), 0.08)
+    return merge(*parts).rot("y", rng.uniform(0, 360)), {"shape": "cylinder", "radius": 0.2, "height": height}
 
+
+def _flower(rng, at, s, color=None):
+    color = color or (C.FLOWER_PURPLE if rng.random() < 0.4 else C.RED)
+    out = []
+    for i in range(5):
+        pet = icosphere(s * 0.55, 0, color).scale(1, 0.35, 0.6).move(s * 0.55, 0, 0).rot("y", i * 72 + rng.uniform(-8, 8))
+        out.append(pet.rot("z", 0).move(*at))
+    out.append(icosphere(s * 0.35, 0, C.FLOWER_YELLOW).move(at[0], at[1] + s * 0.12, at[2]))
+    return out
 
 @asset("cactus_round", "biome", ["cactus", "plant", "desert"], [{"seed": 702, "suffix": ""}], name="Kugelkaktus")
 def cactus_round(rng):
     parts = []
-    for k in range(int(rng.integers(2, 4))):
-        r = rng.uniform(0.16, 0.26) * (1 if k == 0 else 0.7)
-        body = lathe([(r * 0.8, 0), (r, r * 0.5), (r * 0.9, r * 1.1), (r * 0.5, r * 1.45), (0, r * 1.55)], 10, C.CACTUS)
-        a = rng.uniform(0, 2 * math.pi); d = 0 if k == 0 else rng.uniform(0.25, 0.35)
-        parts.append(ribbed(body, n=10).move(math.cos(a) * d, 0, math.sin(a) * d))
-        if k == 0:
-            for i in range(5):
-                pet = cylinder(0.035, 0, 0.07, 3, C.FLOWER_YELLOW).rot("z", 60).rot("y", i * 72)
-                parts.append(pet.move(0, r * 1.5, 0))
+    for k in range(int(rng.integers(3, 5))):
+        r = rng.uniform(0.16, 0.26) * (1 if k == 0 else 0.62)
+        body = lathe([(r * 0.8, 0), (r, r * 0.5), (r * 0.9, r * 1.1), (r * 0.5, r * 1.45), (0, r * 1.55)], 12, C.CACTUS)
+        a = rng.uniform(0, 2 * math.pi); d = 0 if k == 0 else rng.uniform(0.24, 0.34)
+        b = ribbed(body, n=12).move(math.cos(a) * d, 0, math.sin(a) * d)
+        parts.append(b)
+        for j in range(12):                                            # spine dots on the ribs
+            aa = 2 * math.pi * j / 12
+            for h in (0.55, 1.05):
+                rr = r * (0.99 if h < 1 else 0.88)
+                parts.append(icosphere(0.012, 0, C.CREAM).move(math.cos(a) * d + math.cos(aa) * rr, r * h, math.sin(a) * d + math.sin(aa) * rr))
+        if k == 0 or rng.random() < 0.4:
+            parts += _flower(rng, (math.cos(a) * d, r * 1.55, math.sin(a) * d), 0.06 if k else 0.08, C.FLOWER_YELLOW if k == 0 else None)
+    parts += _pebbles(rng, 5, 0.45, 0.04)
     return merge(*parts), None
-
 
 @asset("palm", "biome", ["tree", "palm", "desert", "ocean"], [
     {"seed": 710, "height": 3.6, "suffix": "a"}, {"seed": 711, "height": 4.4, "suffix": "b"},
 ], name="Palme")
 def palm(rng, height=4.0):
-    parts, n = [], 8
+    parts, n = [], 10
     bend = rng.uniform(0.6, 1.0)
     pts = [(bend * (i / n) ** 2, height * i / n) for i in range(n + 1)]
     for i in range(n):
         (x0, y0), (x1, y1) = pts[i], pts[i + 1]
-        L = math.hypot(x1 - x0, y1 - y0)
-        ang = math.degrees(math.atan2(x1 - x0, y1 - y0))
-        r0 = 0.15 - 0.05 * i / n
-        seg = cylinder(r0, r0 * 0.88, L * 1.04, 6, C.BARK if i % 2 else C.WOOD).rot("z", -ang)
-        parts.append(seg.move(x0, y0, 0))
+        r0 = 0.16 - 0.06 * i / n
+        parts.append(_limb((x0, y0, 0), (x1, y1 + 0.02, 0), r0, r0 * 0.86, C.BARK if i % 2 else C.WOOD, 7))
+        parts.append(_limb((x0, y0 - 0.005, 0), (x0 + (x1 - x0) * 0.12, y0 + (y1 - y0) * 0.12, 0), r0 * 1.08, r0 * 1.04, C.SOIL_DARK, 7))
+    parts.append(icosphere(0.24, 0, C.BARK).scale(1.2, 0.5, 1.2).move(0, 0.04, 0))           # root flare
     tx, ty = pts[-1]
-    for k in range(9):
-        a = 360 * k / 9 + rng.uniform(-12, 12)
+    for k in range(10):
+        a = 360 * k / 10 + rng.uniform(-12, 12)
         frond = []
         py, pz = 0.0, 0.0
-        tilt = rng.uniform(-18, -5)            # starts slightly upward, then droops
-        n_seg = 5
+        tilt = rng.uniform(-28, -8)                                  # starts upward, then droops
+        n_seg = 6
         for j in range(n_seg):
-            L = 0.34
-            w = 0.34 * (1 - j / n_seg) + 0.06
-            leaf = box(w, 0.025, L, C.LEAF if j % 2 else C.LEAF_DARK).move(y=-0.0125, z=L / 2).rot("x", tilt)
-            frond.append(leaf.move(0, py, pz))
+            L = 0.3
+            nxt_tilt = tilt + rng.uniform(11, 16)
+            frond.append(_limb((0, py, pz), (0, py - L * math.sin(math.radians(tilt)), pz + L * math.cos(math.radians(tilt))), 0.018, 0.012, C.WOOD_LIGHT, 3))
+            w = 0.36 * math.sin(math.pi * (j + 0.6) / (n_seg + 0.4)) + 0.05
+            for side in (-1, 1):                                     # leaflets hanging off the rachis
+                leaf = Mesh([(0, 0, 0), (side * w, -0.06 - j * 0.015, L * 0.35), (side * w * 0.8, -0.09 - j * 0.02, L * 0.95), (0, 0, L)],
+                            [(0, 1, 2), (0, 2, 3), (0, 2, 1), (0, 3, 2)], [C.LEAF if (j + (side > 0)) % 2 else C.LEAF_DARK] * 4)
+                frond.append(leaf.rot("x", tilt).move(0, py, pz))
             pz += L * math.cos(math.radians(tilt)); py -= L * math.sin(math.radians(tilt))
-            tilt += rng.uniform(13, 19)
+            tilt = nxt_tilt
         parts.append(merge(*frond).rot("y", a).move(tx, ty, 0))
-    for k in range(3):
-        a = 2 * math.pi * k / 3
-        parts.append(icosphere(0.08, 0, C.BARK).move(tx + math.cos(a) * 0.13, ty - 0.1, math.sin(a) * 0.13))
+    for k in range(4):
+        a = 2 * math.pi * k / 4 + rng.uniform(-0.3, 0.3)
+        parts.append(icosphere(0.09, 1, C.SOIL if k % 2 else C.LEAF_DARK).scale(1, 1.15, 1).move(tx + math.cos(a) * 0.14, ty - 0.12, math.sin(a) * 0.14))
     m = merge(*parts).rot("y", rng.uniform(0, 360))
     return m, {"shape": "cylinder", "radius": 0.18, "height": height}
-
 
 @asset("dune", "biome", ["sand", "dune", "desert", "ocean"], [
     {"seed": 720, "suffix": "a"}, {"seed": 721, "suffix": "b"},
@@ -112,23 +142,32 @@ def dune(rng):
     {"seed": 730, "height": 3.4, "suffix": "a"}, {"seed": 731, "height": 4.0, "suffix": "b"},
 ], name="Akazie")
 def acacia(rng, height=3.6):
-    lean = rng.uniform(4, 10)
-    parts = [cylinder(0.16, 0.1, height * 0.6, 6, C.BARK).rot("z", lean)]
-    top = (-math.sin(math.radians(lean)) * height * 0.6, height * 0.6)
-    crowns = []
-    for side in (-1, 1):
-        L = height * 0.42
-        ang = side * rng.uniform(28, 40)
-        br = cylinder(0.08, 0.05, L, 5, C.BARK).rot("z", ang).move(top[0], top[1] - 0.05, 0)
-        parts.append(br)
-        crowns.append((top[0] - math.sin(math.radians(ang)) * L, top[1] + math.cos(math.radians(ang)) * L))
-    for cx, cy in crowns + [((crowns[0][0] + crowns[1][0]) / 2, max(c[1] for c in crowns) + 0.1)]:
-        r = height * rng.uniform(0.3, 0.38)
-        blob = icosphere(r, 1, C.LEAF).scale(1, 0.32, 0.9).jitter(rng, r * 0.08)
-        parts.append(blob.move(cx, cy, rng.uniform(-0.2, 0.2)))
+    parts = _trunk(rng, 0.17, 0.11, height * 0.5, roots=3)
+    fork = np.array((rng.uniform(-0.1, 0.1), height * 0.5, rng.uniform(-0.1, 0.1)))
+    tops = []
+    for k in range(int(rng.integers(3, 5))):
+        a = 2 * math.pi * (k + rng.uniform(-0.2, 0.2)) / 4
+        L = height * rng.uniform(0.3, 0.42)
+        end = fork + (math.cos(a) * L * 0.75, L * 0.65, math.sin(a) * L * 0.75)
+        parts.append(_limb(fork - (0, 0.1, 0), end, 0.09, 0.04, C.BARK))
+        mid = fork + (end - fork) * 0.55
+        tw = mid + (math.cos(a + 0.9) * 0.4, 0.3, math.sin(a + 0.9) * 0.4)
+        parts.append(_limb(mid, tw, 0.04, 0.02, C.BARK, 4))
+        tops += [end, tw]
+    ytop = max(t[1] for t in tops)
+    for t in tops:                                                    # flat layered canopy pads
+        r = height * rng.uniform(0.2, 0.28)
+        y = ytop - rng.uniform(0, 0.25)
+        for layer in range(2):
+            rr = r * (1 - layer * 0.35)
+            pad = icosphere(rr, 1, C.LEAF).scale(1, 0.26, 1).jitter(rng, rr * 0.08).rot("y", rng.uniform(0, 360))
+            parts.append(pad.move(t[0], y + layer * rr * 0.22, t[2]))
+        parts.append(_limb(t, (t[0], y, t[2]), 0.025, 0.02, C.BARK, 3))
     m = merge(*parts)
-    m = m.paint(lambda n, c: (C.LEAF_LIGHT if n[1] > 0.6 else (C.LEAF_DARK if n[1] < -0.4 else None)) if c[1] > height * 0.6 else None)
+    m = m.paint(lambda n, c: (C.LEAF_LIGHT if n[1] > 0.6 else (C.LEAF_DARK if n[1] < -0.4 else None)) if c[1] > height * 0.6 and m is not None else None)
+    m.c[(m.c != C.BARK) & (m.c != C.LEAF) & (m.c != C.LEAF_LIGHT) & (m.c != C.LEAF_DARK)] = C.BARK
     return m.rot("y", rng.uniform(0, 360)), {"shape": "cylinder", "radius": 0.16, "height": height}
+
 
 
 # --------------------------------------------------------------------- forest
@@ -136,52 +175,89 @@ def acacia(rng, height=3.6):
        name="Farn")
 def fern(rng):
     parts = []
-    for k in range(int(rng.integers(6, 9))):
-        a = 360 * k / 8 + rng.uniform(-15, 15)
-        frond, y, x, w = [], 0.02, 0.0, 0.16
-        for j in range(4):
-            L = 0.17
-            tilt = -35 + j * 22
-            seg = box(w, 0.02, L, C.LEAF if j % 2 else C.GRASS).rot("x", tilt)
-            frond.append(seg.move(0, y, x))
-            x += L * math.cos(math.radians(tilt)); y -= L * math.sin(math.radians(tilt)); w *= 0.72
+    nf = int(rng.integers(7, 10))
+    for k in range(nf):
+        a = 360 * k / nf + rng.uniform(-15, 15)
+        frond = []
+        L = rng.uniform(0.5, 0.7); n = 7
+        pts = []
+        for j in range(n + 1):
+            t = j / n
+            pts.append(np.array((0, 0.02 + math.sin(t * math.pi * 0.85) * L * 0.55 - t * t * L * 0.15, t * L)))
+        for j in range(n):
+            frond.append(_limb(pts[j], pts[j + 1], 0.012, 0.009, C.LEAF_DARK, 3))
+            w = 0.13 * (1 - j / n) + 0.03
+            for side in (-1, 1):
+                p = pts[j] + (pts[j + 1] - pts[j]) * 0.3
+                tip = p + (side * w, -0.02, w * 0.5)
+                leaf = Mesh([p, tip, pts[j + 1]], [(0, 1, 2), (0, 2, 1)], [C.LEAF if (j % 2) else C.GRASS] * 2)
+                frond.append(leaf)
         parts.append(merge(*frond).rot("y", a))
+    parts.append(icosphere(0.05, 0, C.SOIL_DARK).scale(1, 0.5, 1))
     return merge(*parts), None
-
 
 @asset("stump", "biome", ["tree", "stump", "forest"], [{"seed": 750, "suffix": ""}], name="Baumstumpf")
 def stump(rng):
-    body = lathe([(0.34, 0), (0.29, 0.12), (0.27, 0.38)], 8, C.BARK).jitter(rng, 0.015, (1, 0, 1))
+    body = lathe([(0.36, 0), (0.3, 0.1), (0.28, 0.3), (0.27, 0.4)], 10, C.BARK).jitter(rng, 0.015, (1, 0, 1))
     body = body.paint(lambda n, c: C.WOOD_LIGHT if n[1] > 0.9 else None)
-    ring = cylinder(0.17, 0.17, 0.005, 8, C.WOOD).move(y=0.381)
-    roots = [box(0.1, 0.1, 0.32, C.BARK).move(z=0.18).rot("x", 20).rot("y", 90 * k + rng.uniform(-20, 20))
-             for k in range(4)]
-    return merge(body, ring, *roots), {"shape": "cylinder", "radius": 0.34, "height": 0.4}
-
+    rings = [cylinder(r, r, 0.004, 10, C.WOOD if k % 2 == 0 else C.WOOD_LIGHT).move(y=0.4 + k * 0.001) for k, r in enumerate((0.2, 0.13, 0.06))]
+    parts = [body] + rings
+    parts += _trunk(rng, 0.27, 0.27, 0.1, roots=5)[1:]
+    for k in range(3):                                                  # bracket fungi
+        a = rng.uniform(0, 2 * math.pi); y = rng.uniform(0.12, 0.3)
+        parts.append(lathe([(0.0, 0), (0.08, 0.005), (0.07, 0.025), (0.0, 0.03)], 7, C.CREAM).scale(1, 1, 0.6)
+                     .rot("y", -math.degrees(a)).move(math.cos(a) * 0.3, y, math.sin(a) * 0.3))
+    for k in range(4):                                                  # moss on the cut
+        a = rng.uniform(0, 2 * math.pi); d = rng.uniform(0.15, 0.24)
+        parts.append(icosphere(0.05, 0, C.CLIFF_MOSS).scale(1, 0.35, 1).move(math.cos(a) * d, 0.4, math.sin(a) * d))
+    parts.append(lathe([(0.0, 0), (0.06, 0.003), (0.0, 0.006)], 6, C.WOOD).move(0.05, 0.4, 0.04))  # axe notch
+    parts += _tuft(rng, (0.38, 0, 0.1), 5, 0.2) + _tuft(rng, (-0.3, 0, -0.3), 4, 0.18)
+    return merge(*parts), {"shape": "cylinder", "radius": 0.34, "height": 0.4}
 
 @asset("log", "biome", ["tree", "log", "forest"], [{"seed": 760, "suffix": ""}], name="Baumstamm")
 def log(rng):
-    m = cylinder(0.22, 0.2, 2.0, 8, C.BARK).jitter(rng, 0.015).rot("z", 90).move(1.0, 0.2, 0)
-    m = m.paint(lambda n, c: C.WOOD_LIGHT if abs(n[0]) > 0.9 else (C.CLIFF_MOSS if n[1] > 0.7 and c[0] < 0.2 else None))
-    stub = cylinder(0.06, 0.04, 0.35, 5, C.BARK).rot("x", -55).move(0.4, 0.3, 0.1)
-    return merge(m, stub).rot("y", rng.uniform(0, 360)), "aabb"
-
+    body = cylinder(0.22, 0.2, 2.0, 9, C.BARK).jitter(rng, 0.015).rot("z", 90).move(1.0, 0.2, 0)
+    body = body.paint(lambda n, c: C.WOOD_LIGHT if abs(n[0]) > 0.9 else (C.CLIFF_MOSS if n[1] > 0.6 and -0.6 < c[0] < 0.3 else None))
+    parts = [body]
+    for x, r0 in ((-1.0, 0.22), (1.0, 0.2)):                            # growth rings on the ends
+        for k, r in enumerate((r0 * 0.65, r0 * 0.35)):
+            parts.append(cylinder(r, r, 0.004, 9, C.WOOD).rot("z", 90).move(x + (0.002 if x > 0 else -0.006), 0.2, 0))
+    parts.append(_limb((0.4, 0.3, 0.1), (0.55, 0.55, 0.35), 0.06, 0.03, C.BARK))
+    parts.append(_limb((-0.3, 0.25, -0.15), (-0.45, 0.42, -0.42), 0.045, 0.02, C.BARK, 4))
+    for k in range(4):                                                  # bracket fungi along the side
+        x = rng.uniform(-0.8, 0.8)
+        parts.append(lathe([(0.0, 0), (0.07, 0.004), (0.06, 0.02), (0.0, 0.025)], 7, C.CREAM if k % 2 else C.SOIL).scale(1, 1, 0.55)
+                     .move(x, 0.18 + rng.uniform(-0.05, 0.05), 0.2))
+    parts += _tuft(rng, (0.9, 0, -0.25), 5) + _tuft(rng, (-0.6, 0, 0.27), 4)
+    parts.append(icosphere(0.05, 0, C.RED).scale(1, 0.5, 1).move(-0.2, 0.42, 0.0))
+    return merge(*parts).rot("y", rng.uniform(0, 360)), "aabb"
 
 @asset("dead_tree", "biome", ["tree", "dead", "swamp", "volcanic", "snow"], [
     {"seed": 770, "height": 3.2, "suffix": "a"}, {"seed": 771, "height": 2.4, "suffix": "b"},
 ], name="Toter Baum")
 def dead_tree(rng, height=3.0):
-    parts = [cylinder(0.17, 0.05, height, 6, C.BARK).jitter(rng, 0.02)]
-    for k in range(int(rng.integers(3, 6))):
-        y = height * rng.uniform(0.35, 0.85)
-        L = height * rng.uniform(0.25, 0.4)
-        a = rng.uniform(0, 360); tilt = rng.uniform(35, 65)
-        br = cylinder(0.05, 0.015, L, 4, C.BARK).rot("z", tilt).rot("y", a)
-        parts.append(br.move(y=y))
-        tw = cylinder(0.025, 0.008, L * 0.5, 3, C.BARK).rot("z", tilt - 30).rot("y", a + 30)
-        top = br.v[br.v[:, 1].argmax()]
-        parts.append(tw.move(top[0] * 0.7, y + top[1] * 0.7, top[2] * 0.7))
+    parts = _trunk(rng, 0.17, 0.06, height * 0.7, roots=4)
+    tip = np.array((rng.uniform(-0.15, 0.15), height * 0.95, rng.uniform(-0.15, 0.15)))
+    parts.append(_limb((0, height * 0.68, 0), tip, 0.07, 0.015, C.BARK, 5))
+
+    def branch(p, d, L, r, depth):
+        end = p + d * L
+        parts.append(_limb(p, end, r, r * 0.55, C.BARK, 4 if depth else 5))
+        if depth < 2:
+            for s in (-1, 1):
+                nd = d + np.array((rng.uniform(-0.6, 0.6), rng.uniform(0.1, 0.5) * s * 0.5 + 0.2, rng.uniform(-0.6, 0.6)))
+                nd /= np.linalg.norm(nd)
+                branch(end, nd, L * rng.uniform(0.5, 0.7), r * 0.55, depth + 1)
+
+    for k in range(int(rng.integers(3, 5))):
+        y = height * rng.uniform(0.35, 0.8)
+        a = rng.uniform(0, 2 * math.pi)
+        d = np.array((math.cos(a), rng.uniform(0.4, 0.9), math.sin(a))); d /= np.linalg.norm(d)
+        branch(np.array((0, y, 0)), d, height * rng.uniform(0.22, 0.32), 0.06, 0)
+    if rng.random() < 0.6:                                                # a hollow knot
+        parts.append(icosphere(0.06, 0, C.TRIM_DARK).scale(0.6, 1.2, 0.3).move(0, height * 0.35, 0.15))
     return merge(*parts), {"shape": "cylinder", "radius": 0.17, "height": height}
+
 
 
 # ------------------------------------------------------------------- mountain
@@ -259,19 +335,27 @@ def ice_crystals(rng):
     {"seed": 830, "height": 3.6, "tiers": 3, "suffix": "small"}, {"seed": 831, "height": 5.2, "tiers": 4, "suffix": "tall"},
 ], name="Verschneite Kiefer")
 def pine_snowy(rng, height=4.5, tiers=4):
-    trunk_h = height * 0.22
-    parts = [cylinder(0.16, 0.08, trunk_h + 0.4, 6, C.BARK)]
+    trunk_h = height * 0.2
+    parts = _trunk(rng, 0.15, 0.06, height * 0.8, roots=3)
     crown = height - trunk_h
-    th = crown / tiers * 1.7
+    tiers += 1
     for i in range(tiers):
         t = i / max(tiers - 1, 1)
-        r = (height * 0.27 + (height * 0.13 - height * 0.27) * t) * rng.uniform(0.92, 1.08)
-        y = trunk_h + t * (crown - th)
+        r = (height * 0.29 + (height * 0.1 - height * 0.29) * t ** 0.9) * rng.uniform(0.93, 1.07)
+        th = crown / tiers * 1.55
+        y = trunk_h + t * (crown - th * 0.9)
         rot = rng.uniform(0, 360)
-        cone = cylinder(r, 0, th, 7, C.LEAF_DARK).rot("y", rot)
-        cap = cylinder(r * 0.6 * 1.07, 0, th * 0.6 * 1.02, 7, C.SNOW).rot("y", rot).move(y=th * 0.4)
-        parts += [cone.move(y=y), cap.move(y=y)]
+        sk = _skirt(rng, r, th, r * 0.28, 7 if r > 0.6 else 6, C.LEAF_DARK, C.LEAF_DARK)
+        nrm = sk.face_normals()
+        top = nrm[:, 1] > 0.2
+        k = rng.uniform(0.62, 0.78)
+        cap = sk.copy(); cap.f = cap.f[top]; cap.c = np.full(top.sum(), C.SNOW)
+        cap.v = (cap.v - (0, th, 0)) * k + (0, th + 0.03, 0)
+        parts += [sk.rot("y", rot).move(y=y), cap.rot("y", rot).move(y=y)]
+    parts.append(lathe([(0.05, 0), (0.0, height * 0.09)], 4, C.SNOW).move(0, height * 0.97, 0))
+    parts += [icosphere(0.08, 0, C.SNOW).scale(1.4, 0.35, 1.4).move(math.cos(a) * 0.35, 0.02, math.sin(a) * 0.35) for a in (0.5, 2.6, 4.4)]
     return merge(*parts), {"shape": "cylinder", "radius": 0.16, "height": height}
+
 
 
 # ---------------------------------------------------------------------- ocean

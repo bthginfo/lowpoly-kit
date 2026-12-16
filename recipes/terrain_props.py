@@ -16,18 +16,27 @@ def flowers(rng, colors="mixed"):
     pal = {"yellow": [C.FLOWER_YELLOW], "white": [C.FLOWER_WHITE], "purple": [C.FLOWER_PURPLE],
            "mixed": [C.FLOWER_YELLOW, C.FLOWER_WHITE, C.FLOWER_PURPLE]}[colors]
     parts = []
-    for k in range(int(rng.integers(6, 10))):
-        a = rng.uniform(0, 2 * math.pi); d = math.sqrt(rng.uniform(0, 1)) * 0.38
+    for k in range(int(rng.integers(10, 15))):
+        a = rng.uniform(0, 2 * math.pi); d = math.sqrt(rng.uniform(0, 1)) * 0.4
         x, z = math.cos(a) * d, math.sin(a) * d
-        h = rng.uniform(0.14, 0.26)
-        stem = cylinder(0.012, 0.008, h, 3, C.GRASS).rot("x", rng.uniform(-10, 10)).rot("z", rng.uniform(-10, 10))
-        top = stem.v[stem.v[:, 1].argmax()]
+        h = rng.uniform(0.14, 0.3)
+        stem = cylinder(0.012, 0.008, h, 3, C.GRASS).rot("x", rng.uniform(-12, 12)).rot("z", rng.uniform(-12, 12))
+        top = stem.v[stem.v[:, 1].argmax()] + (x, 0, z)
         col = pal[int(rng.integers(len(pal)))]
-        head = icosphere(0.045, 0, col).scale(1, 0.55, 1).rot("y", rng.uniform(0, 72))
-        dot = icosphere(0.018, 0, C.FLOWER_YELLOW if col != C.FLOWER_YELLOW else C.WOOD).move(y=0.02)
-        leaf = cylinder(0.03, 0, 0.09, 3, C.GRASS).rot("z", 60).rot("y", rng.uniform(0, 360)).move(y=h * 0.3)
-        parts += [stem.move(x, 0, z), head.move(x + top[0], top[1], z + top[2]),
-                  dot.move(x + top[0], top[1], z + top[2]), leaf.move(x, 0, z)]
+        np_ = 5 if col != C.FLOWER_PURPLE else 4
+        s_ = rng.uniform(0.8, 1.2)
+        tilt = rng.uniform(10, 30)
+        for i in range(np_):                                     # petals
+            pet = icosphere(0.03 * s_, 0, col).scale(1.25, 0.32, 0.75).move(0.032 * s_, 0, 0).rot("z", tilt).rot("y", i * 360 / np_)
+            parts.append(pet.move(*top))
+        parts.append(icosphere(0.02 * s_, 0, C.FLOWER_YELLOW if col != C.FLOWER_YELLOW else C.WOOD).move(top[0], top[1] + 0.012, top[2]))
+        for j in range(2):                                       # leaves
+            parts.append(cylinder(0.028, 0, 0.1, 3, C.GRASS if j else C.LEAF).scale(1, 1, 0.4).rot("z", 55 + j * 10)
+                         .rot("y", rng.uniform(0, 360)).move(x, h * (0.2 + 0.2 * j), z))
+        parts.append(stem.move(x, 0, z))
+    for _ in range(3):                                           # a few grass blades
+        a = rng.uniform(0, 2 * math.pi); d = rng.uniform(0.1, 0.4)
+        parts.append(cylinder(0.022, 0, rng.uniform(0.18, 0.3), 3, C.GRASS).rot("x", rng.uniform(-20, 20)).move(math.cos(a) * d, 0, math.sin(a) * d))
     return merge(*parts), None
 
 
