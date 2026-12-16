@@ -14,14 +14,15 @@ from lpk import characters as K
 
 CHARACTERS = {
     "conventions": {"origin": "between the feet on the ground", "forward": "+Z", "skinning": "rigid (one joint per face)",
-                    "clips_in_place": True, "loop": "all clips loop except 'die' (play once, clamp)"},
+                    "clips_in_place": True, "loop": "clips listed in rig.once play once and hold the last pose; all others loop"},
     "rigs": {
-        "human": {"clips": ["idle", "walk", "run", "work", "wave", "attack", "sit", "die"], "walk_speed": 1.3, "run_speed": 3.6},
-        "quadruped": {"clips": ["idle", "walk", "run", "eat"], "walk_speed": 1.2, "run_speed": 4.0},
-        "bird": {"clips": ["idle", "walk", "peck", "fly"], "walk_speed": 0.5},
-        "bat": {"clips": ["idle", "fly"]}, "spider": {"clips": ["idle", "walk"], "walk_speed": 1.0},
-        "blob": {"clips": ["idle", "walk"], "walk_speed": 0.8}, "fish": {"clips": ["idle", "walk"], "walk_speed": 0.6},
+        "human": {"clips": list(K.human_clips()), "walk_speed": 1.3, "run_speed": 3.6, "sneak_speed": 0.7},
+        "quadruped": {"clips": list(K.quad_clips({"leg": 0.4, "bh": 0.3})), "walk_speed": 1.2, "run_speed": 4.0},
+        "bird": {"clips": list(K.bird_clips({})), "walk_speed": 0.5},
+        "bat": {"clips": list(K.bat_clips({}))}, "spider": {"clips": list(K.spider_clips({})), "walk_speed": 1.0},
+        "blob": {"clips": list(K.slime_clips({})), "walk_speed": 0.8}, "fish": {"clips": ["idle", "walk"], "walk_speed": 0.6},
     },
+    "once": K.ONCE,
     "roles": ["resident", "worker", "trader", "guard", "noble", "priest", "child", "hero", "enemy", "animal"],
 }
 

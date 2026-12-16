@@ -169,7 +169,7 @@ def read_glb(path):
     js = json.loads(data[20:20 + jlen])
     bin_ = data[20 + jlen + 8:]
     prims = []
-    for p in js["meshes"][0]["primitives"]:
+    for p in [p for m in js["meshes"] for p in m["primitives"]]:      # water lives in its own mesh
         acc = js["accessors"][p["attributes"]["POSITION"]]
         bv = js["bufferViews"][acc["bufferView"]]
         pos = np.frombuffer(bin_, np.float32, acc["count"] * 3, bv.get("byteOffset", 0)).reshape(-1, 3)

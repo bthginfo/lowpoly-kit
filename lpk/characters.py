@@ -219,11 +219,234 @@ def human_clips(style=None):
         p["head"] = {"rotation": (-20 * e, 25 * e, 0)}
         return p
 
+    # ------------------------------------------------------------ combat and more
+    def ease(x):
+        x = min(1.0, max(0.0, x)); return x * x * (3 - 2 * x)
+
+    def seg_(u, a, b):
+        return ease((u - a) / (b - a)) if b > a else float(u >= a)
+
+    def crouch(p, k):
+        """bend both legs by k (0..1), keeping the feet flat; returns the hip drop."""
+        for side in ("l", "r"):
+            p[f"thigh_{side}"] = {"rotation": (-38 * k, 0, 0)}
+            p[f"shin_{side}"] = {"rotation": (70 * k, 0, 0)}
+            p[f"foot_{side}"] = {"rotation": (-32 * k, 0, 0)}
+        return -0.13 * k
+
+    def guard(u, k=1.0):
+        p = base(u)
+        b = 0.012 * S(u * 2)
+        dy = crouch(p, 0.45 * k)
+        p["thigh_l"] = {"rotation": (-36 * k, 0, 4)}; p["thigh_r"] = {"rotation": (-6 * k, 0, -6)}
+        p["hips"] = {"translation": (0, dy + b, 0), "rotation": (0, 14 * k, 0)}
+        p["chest"] = {"rotation": (hunch + 8 * k, -10 * k, 0)}
+        p["head"] = {"rotation": (-hunch * 0.6 - 4 * k, -8 * k, 0)}
+        p["upperarm_r"] = {"rotation": (-48 * k, 0, -14)}; p["forearm_r"] = {"rotation": (-62 * k, 0, 0)}
+        p["upperarm_l"] = {"rotation": (-42 * k, 0, 22)}; p["forearm_l"] = {"rotation": (-75 * k, 0, 0)}
+        return p
+
+    def combat_idle(u):
+        return guard(u)
+
+    def attack_thrust(u):
+        p = guard(u)
+        w = seg_(u, 0.0, 0.3) * (1 - seg_(u, 0.3, 0.45)); h = seg_(u, 0.3, 0.45) * (1 - seg_(u, 0.6, 1.0))
+        p["upperarm_r"] = {"rotation": (-48 + 60 * w - 50 * h, 0, -14 + 8 * h)}
+        p["forearm_r"] = {"rotation": (-62 - 40 * w + 60 * h, 0, 0)}
+        p["chest"] = {"rotation": (hunch + 8 + 6 * h, -10 + 30 * w - 35 * h, 0)}
+        p["thigh_l"] = {"rotation": (-36 - 22 * h, 0, 4)}; p["shin_l"] = {"rotation": (31 + 10 * h, 0, 0)}
+        p["hips"]["translation"] = (0, p["hips"]["translation"][1] - 0.04 * h, 0.12 * h)
+        return p
+
+    def attack_heavy(u):
+        p = guard(u, 0.6)
+        up = seg_(u, 0.0, 0.4) * (1 - seg_(u, 0.45, 0.58)); down = seg_(u, 0.45, 0.58) * (1 - seg_(u, 0.75, 1.0))
+        for side, sz in (("l", 10), ("r", -10)):
+            p[f"upperarm_{side}"] = {"rotation": (-40 - 130 * up + 40 * down, 0, sz)}
+            p[f"forearm_{side}"] = {"rotation": (-50 - 20 * up + 30 * down, 0, 0)}
+        p["chest"] = {"rotation": (hunch - 12 * up + 32 * down, 0, 0)}
+        p["spine"] = {"rotation": (-6 * up + 12 * down, 0, 0)}
+        dy = crouch(p, 0.3 + 0.5 * down)
+        p["hips"] = {"translation": (0, dy, 0.05 * down)}
+        return p
+
+    def block(u):
+        p = guard(u, 0.8)
+        sh = 1.5 * S(u * 4)
+        p["upperarm_l"] = {"rotation": (-82, 0, 18 + sh)}; p["forearm_l"] = {"rotation": (-88, 0, 0)}
+        p["upperarm_r"] = {"rotation": (-60, 0, -20)}; p["forearm_r"] = {"rotation": (-80, 0, 0)}
+        p["chest"] = {"rotation": (hunch + 14, -6, 0)}; p["head"] = {"rotation": (-hunch * 0.6 + 6, 0, 0)}
+        return p
+
+    def hit(u):
+        p = guard(u, 0.6)
+        k = seg_(u, 0.0, 0.18) * (1 - seg_(u, 0.35, 1.0))
+        p["chest"] = {"rotation": (hunch - 22 * k, 8 * k, 6 * k)}
+        p["head"] = {"rotation": (-18 * k, -10 * k, 0)}
+        p["upperarm_l"] = {"rotation": (-42 + 30 * k, 0, 22 + 30 * k)}; p["upperarm_r"] = {"rotation": (-48 + 30 * k, 0, -14 - 30 * k)}
+        p["hips"] = {"translation": (0, -0.05 - 0.03 * k, -0.1 * k)}
+        return p
+
+    def dodge(u):
+        p = guard(u, 0.7)
+        k = S(u * 0.5)                                    # out and back
+        dy = crouch(p, 0.4 + 0.4 * k)
+        p["hips"] = {"translation": (-0.4 * k, dy, 0), "rotation": (0, 10, -10 * k)}
+        p["thigh_r"] = {"rotation": (-30, 0, -22 * k)}; p["thigh_l"] = {"rotation": (-20, 0, 16 * k)}
+        p["chest"] = {"rotation": (hunch + 10, 0, 18 * k)}
+        return p
+
+    def cast(u):
+        p = idle(u)
+        r = seg_(u, 0.0, 0.35); push = seg_(u, 0.45, 0.6) * (1 - seg_(u, 0.85, 1.0))
+        for side, sz in (("l", 1), ("r", -1)):
+            p[f"upperarm_{side}"] = {"rotation": (-40 - 100 * r * (1 - push) - 70 * push, 0, sz * (25 * r * (1 - push) + 5))}
+            p[f"forearm_{side}"] = {"rotation": (-60 * r * (1 - push) - 5 * push, 0, 0)}
+        p["chest"] = {"rotation": (hunch - 12 * r * (1 - push) + 12 * push, 0, 0)}
+        p["head"] = {"rotation": (-10 * r * (1 - push), 0, 0)}
+        p["hips"] = {"translation": (0, 0.03 * r * (1 - push), 0.06 * push)}
+        return p
+
+    def shoot(u):
+        p = base(u)
+        draw = seg_(u, 0.1, 0.55); rel = seg_(u, 0.7, 0.75) * (1 - seg_(u, 0.9, 1.0))
+        p["hips"] = {"rotation": (0, 55, 0), "translation": (0, -0.03, 0)}
+        p["thigh_l"] = {"rotation": (-14, 0, 10)}; p["thigh_r"] = {"rotation": (8, 0, -10)}
+        p["head"] = {"rotation": (0, -55, 0)}
+        p["upperarm_l"] = {"rotation": (-88, -55, 0)}; p["forearm_l"] = {"rotation": (-4, 0, 0)}
+        p["upperarm_r"] = {"rotation": (-88, -55 + 10 * draw * (1 - rel), 0)}
+        p["forearm_r"] = {"rotation": (-20 - 115 * draw * (1 - rel) - 20 * rel, 0, 0)}
+        p["chest"] = {"rotation": (hunch, 0, -4 * rel)}
+        return p
+
+    def throw(u):
+        p = idle(u)
+        back = seg_(u, 0.0, 0.4) * (1 - seg_(u, 0.45, 0.55)); fwd = seg_(u, 0.45, 0.55) * (1 - seg_(u, 0.7, 1.0))
+        p["upperarm_r"] = {"rotation": (50 * back - 150 * fwd - 10, 0, -15)}
+        p["forearm_r"] = {"rotation": (-70 * back - 10 * fwd, 0, 0)}
+        p["chest"] = {"rotation": (hunch - 8 * back + 14 * fwd, 30 * back - 25 * fwd, 0)}
+        p["upperarm_l"] = {"rotation": (-60 * back + 20 * fwd, 0, 25)}
+        p["thigh_l"] = {"rotation": (-20 * (back + fwd), 0, 0)}
+        return p
+
+    def kick(u):
+        p = guard(u, 0.5)
+        k = seg_(u, 0.15, 0.4) * (1 - seg_(u, 0.55, 0.85))
+        p["thigh_r"] = {"rotation": (-85 * k, 0, 0)}; p["shin_r"] = {"rotation": (60 * (1 - k) * seg_(u, 0, 0.2) * (1 - seg_(u, 0.7, 1)), 0, 0)}
+        p["chest"] = {"rotation": (hunch - 15 * k, 0, 0)}
+        p["thigh_l"] = {"rotation": (-10, 0, 4)}; p["shin_l"] = {"rotation": (20, 0, 0)}
+        p["upperarm_l"] = {"rotation": (-30, 0, 45 * k + 20)}; p["upperarm_r"] = {"rotation": (-20, 0, -40 * k - 14)}
+        return p
+
+    def die_forward(u):
+        k = min(1, u * 1.4)
+        e = 1 - (1 - k) ** 2
+        p = base(u)
+        p["hips"] = {"translation": (0, -0.8 * e, 0.35 * e), "rotation": (85 * e, 0, 0)}
+        p["thigh_l"] = {"rotation": (-6 * e, 0, 6 * e)}; p["thigh_r"] = {"rotation": (-14 * e, 0, -6 * e)}
+        p["shin_r"] = {"rotation": (30 * e, 0, 0)}
+        p["upperarm_l"] = {"rotation": (-150 * e, 0, 20 * e)}; p["upperarm_r"] = {"rotation": (-120 * e, 0, -30 * e)}
+        p["head"] = {"rotation": (-40 * e, 30 * e, 0)}
+        return p
+
+    def jump(u):
+        p = base(u)
+        c1 = seg_(u, 0.0, 0.22) * (1 - seg_(u, 0.22, 0.32)); air = seg_(u, 0.25, 0.4) * (1 - seg_(u, 0.62, 0.72))
+        c2 = seg_(u, 0.66, 0.76) * (1 - seg_(u, 0.82, 1.0))
+        k = max(c1, c2)
+        dy = crouch(p, 0.8 * k)
+        lift = 0.5 * math.sin(math.pi * min(1, max(0, (u - 0.28) / 0.42)))
+        for side in ("l", "r"):
+            p[f"thigh_{side}"]["rotation"] = (-38 * 0.8 * k - 40 * air, 0, 0)
+            p[f"shin_{side}"]["rotation"] = (70 * 0.8 * k + 55 * air, 0, 0)
+        p["hips"] = {"translation": (0, dy + lift, 0)}
+        for side, sz in (("l", 1), ("r", -1)):
+            p[f"upperarm_{side}"] = {"rotation": (40 * k - 150 * air, 0, sz * 10)}
+        p["chest"] = {"rotation": (hunch + 20 * k - 5 * air, 0, 0)}
+        return p
+
+    def cheer(u):
+        p = idle(u)
+        b = abs(S(u * 2))
+        for side, sz, ph in (("l", 1, 0), ("r", -1, 0.25)):
+            p[f"upperarm_{side}"] = {"rotation": (0, 0, sz * (150 + 15 * S(u * 2 + ph)))}
+            p[f"forearm_{side}"] = {"rotation": (0, 0, sz * 10 * S(u * 2 + ph))}
+        p["hips"] = {"translation": (0, 0.06 * b, 0)}
+        p["head"] = {"rotation": (-12, 0, 6 * S(u))}
+        return p
+
+    def talk(u):
+        p = idle(u)
+        p["upperarm_r"] = {"rotation": (-35 - 12 * S(u * 2), 0, -18)}; p["forearm_r"] = {"rotation": (-70 + 20 * S(u * 3), 0, 0)}
+        p["upperarm_l"] = {"rotation": (-18 - 10 * S(u * 2 + 0.4), 0, 14)}; p["forearm_l"] = {"rotation": (-55 + 15 * S(u * 2 + 0.3), 0, 0)}
+        p["head"] = {"rotation": (-hunch * 0.6 + 6 * S(u * 4), 8 * S(u), 3 * S(u * 2))}
+        p["chest"] = {"rotation": (hunch, 6 * S(u), 0)}
+        return p
+
+    def interact(u):
+        p = idle(u)
+        k = seg_(u, 0.0, 0.35) * (1 - seg_(u, 0.6, 0.95))
+        dy = crouch(p, 0.55 * k)
+        p["hips"] = {"translation": (0, dy, -0.05 * k)}
+        p["spine"] = {"rotation": (20 * k, 0, 0)}; p["chest"] = {"rotation": (hunch + 35 * k, 0, 0)}
+        p["upperarm_r"] = {"rotation": (-55 * k, 0, -8)}; p["forearm_r"] = {"rotation": (-10 * k, 0, 0)}
+        p["upperarm_l"] = {"rotation": (-35 * k, 0, 10)}
+        return p
+
+    def sneak(u):
+        p = walk(u, amp=20, arm=8, bob=0.02, lean=22)
+        for side in ("l", "r"):
+            p[f"thigh_{side}"]["rotation"] = (p[f"thigh_{side}"]["rotation"][0] - 25, 0, 0)
+            p[f"shin_{side}"]["rotation"] = (p[f"shin_{side}"]["rotation"][0] + 40, 0, 0)
+        p["hips"]["translation"] = (0, p["hips"]["translation"][1] - 0.12, 0)
+        p["upperarm_l"] = {"rotation": (-40, 0, 14)}; p["upperarm_r"] = {"rotation": (-45, 0, -14)}
+        p["forearm_l"] = {"rotation": (-60, 0, 0)}; p["forearm_r"] = {"rotation": (-60, 0, 0)}
+        p["head"] = {"rotation": (-hunch * 0.6 - 18, 15 * S(u * 0.5), 0)}
+        return p
+
+    def sleep(u):
+        p = base(u)
+        p["hips"] = {"translation": (0, -0.8, -0.4), "rotation": (-90, 0, 0)}
+        p["chest"] = {"rotation": (3 * S(u), 0, 0)}
+        p["head"] = {"rotation": (20, 25, 0)}
+        p["upperarm_l"] = {"rotation": (0, 0, 12)}; p["upperarm_r"] = {"rotation": (-30, 0, -40)}; p["forearm_r"] = {"rotation": (-90, 0, 0)}
+        p["thigh_l"] = {"rotation": (-4, 0, 8)}; p["thigh_r"] = {"rotation": (-25, 0, -4)}; p["shin_r"] = {"rotation": (40, 0, 0)}
+        return p
+
+    def dance(u):
+        p = idle(u)
+        p["hips"] = {"translation": (0.05 * S(u * 2), 0.04 * abs(S(u * 2)), 0), "rotation": (0, 18 * S(u), 8 * S(u * 2))}
+        p["chest"] = {"rotation": (hunch, -14 * S(u), -10 * S(u * 2))}
+        p["upperarm_l"] = {"rotation": (-40 + 50 * S(u * 2), 0, 60 + 40 * S(u * 2))}
+        p["upperarm_r"] = {"rotation": (-40 - 50 * S(u * 2), 0, -60 + 40 * S(u * 2))}
+        p["forearm_l"] = {"rotation": (-60, 0, 0)}; p["forearm_r"] = {"rotation": (-60, 0, 0)}
+        p["thigh_l"] = {"rotation": (-25 * max(0, S(u * 2)), 0, 0)}; p["shin_l"] = {"rotation": (40 * max(0, S(u * 2)), 0, 0)}
+        p["thigh_r"] = {"rotation": (-25 * max(0, -S(u * 2)), 0, 0)}; p["shin_r"] = {"rotation": (40 * max(0, -S(u * 2)), 0, 0)}
+        p["head"] = {"rotation": (5 * S(u * 4), 10 * S(u), 0)}
+        return p
+
+    def drink(u):
+        p = idle(u)
+        k = seg_(u, 0.1, 0.35) * (1 - seg_(u, 0.65, 0.9))
+        p["upperarm_r"] = {"rotation": (-40 * k, 0, -6 - 20 * k)}; p["forearm_r"] = {"rotation": (-8 - 125 * k, 0, 0)}
+        p["head"] = {"rotation": (-hunch * 0.6 - 22 * k, 0, 0)}
+        return p
+
     J = [n for n, _, _ in HUMAN]
     sp = 1.25 if style == "heavy" else 1.0
     return {"idle": clip(2.4, idle, J), "walk": clip(1.0 * sp, walk, J), "run": clip(0.66, run, J),
             "work": clip(1.6, work, J), "wave": clip(1.2, wave, J), "attack": clip(0.9, attack, J),
-            "sit": clip(1.0, sit, J), "die": clip(1.2, die, J)}
+            "sit": clip(1.0, sit, J), "die": clip(1.2, die, J),
+            "combat_idle": clip(1.2, combat_idle, J), "attack_thrust": clip(0.8 * sp, attack_thrust, J),
+            "attack_heavy": clip(1.3 * sp, attack_heavy, J), "block": clip(1.0, block, J), "hit": clip(0.5, hit, J),
+            "dodge": clip(0.6, dodge, J), "cast": clip(1.3, cast, J), "shoot": clip(1.4, shoot, J), "throw": clip(0.9, throw, J),
+            "kick": clip(0.8, kick, J), "die_forward": clip(1.2, die_forward, J), "jump": clip(1.0, jump, J),
+            "cheer": clip(1.0, cheer, J), "talk": clip(2.4, talk, J), "interact": clip(1.6, interact, J),
+            "sneak": clip(1.2, sneak, J), "sleep": clip(3.0, sleep, J), "dance": clip(1.6, dance, J), "drink": clip(3.0, drink, J)}
+
+
+ONCE = ["play", "die", "die_forward", "hit", "attack", "attack_thrust", "attack_heavy", "dodge", "cast", "shoot", "throw", "kick", "jump", "interact"]
 
 
 # ------------------------------------------------------------ human builder
@@ -698,7 +921,42 @@ def quad_clips(o):
         p["neck"] = {"rotation": (55 + 4 * S(u * 2), 0, 0)}
         p["head"] = {"rotation": (20 + 6 * S(u * 4), 0, 0)}
         return p
-    return {"idle": clip(2.0, idle, J), "walk": clip(0.9 / sp, walk, J), "run": clip(0.5 / sp, run, J), "eat": clip(1.6, eat, J)}
+    def attack(u):                       # lunge and bite / butt
+        p = idle(u)
+        w = min(1, u / 0.35); h = max(0.0, min(1, (u - 0.35) / 0.15)) * (1 - max(0.0, min(1, (u - 0.6) / 0.4)))
+        p["body"] = {"translation": (0, -0.03 * w * (1 - h), 0.12 * h - 0.06 * w * (1 - h)), "rotation": (6 * w * (1 - h) - 8 * h, 0, 0)}
+        p["neck"] = {"rotation": (-15 * w * (1 - h) + 30 * h, 0, 0)}
+        p["head"] = {"rotation": (-20 * w * (1 - h) + 25 * h, 0, 0)}
+        p["leg_bl"] = {"rotation": (12 * w, 0, 0)}; p["leg_br"] = {"rotation": (12 * w, 0, 0)}
+        p["leg_fl"] = {"rotation": (-25 * h, 0, 0)}; p["leg_fr"] = {"rotation": (-20 * h, 0, 0)}
+        p["tail"] = {"rotation": (-20 * w, 0, 0)}
+        return p
+
+    def hit(u):
+        p = idle(u)
+        k = min(1, u / 0.2) * (1 - max(0.0, (u - 0.35) / 0.65))
+        p["body"] = {"translation": (0, 0, -0.08 * k), "rotation": (-8 * k, 0, 10 * k)}
+        p["neck"] = {"rotation": (-25 * k, 15 * k, 0)}
+        return p
+
+    def die(u):
+        e = 1 - (1 - min(1, u * 1.5)) ** 2
+        lh = o.get("leg", 0.4) + o.get("bh", 0.3) * 0.3
+        p = {"body": {"translation": (0, -lh * 0.55 * e, 0), "rotation": (0, 0, 80 * e)},
+             "neck": {"rotation": (30 * e, 0, 0)}, "head": {"rotation": (20 * e, 0, 0)}, "tail": {"rotation": (30 * e, 0, 0)}}
+        for leg, k in (("leg_fl", 1), ("leg_fr", -1), ("leg_bl", 1), ("leg_br", -1)):
+            p[leg] = {"rotation": (-15 * e * k, 0, 0)}
+        return p
+
+    def sleep(u):
+        lh = o.get("leg", 0.4) * 0.85
+        p = {"body": {"translation": (0, -lh + 0.008 * S(u), 0)}, "neck": {"rotation": (35, 25, 0)}, "head": {"rotation": (25, 0, 0)},
+             "tail": {"rotation": (10, 40, 0)}}
+        p["leg_fl"] = {"rotation": (-85, 0, 0)}; p["leg_fr"] = {"rotation": (-85, 0, 0)}
+        p["leg_bl"] = {"rotation": (85, 0, 0)}; p["leg_br"] = {"rotation": (85, 0, 0)}
+        return p
+    return {"idle": clip(2.0, idle, J), "walk": clip(0.9 / sp, walk, J), "run": clip(0.5 / sp, run, J), "eat": clip(1.6, eat, J),
+            "attack": clip(0.8, attack, J), "hit": clip(0.5, hit, J), "die": clip(1.2, die, J), "sleep": clip(3.0, sleep, J)}
 
 
 # ===================================================================== small creatures
@@ -759,7 +1017,13 @@ def bird_clips(o):
         return {"wing_l": {"rotation": (0, 0, 55 * S(u))}, "wing_r": {"rotation": (0, 0, -55 * S(u))},
                 "body": {"translation": (0, 0.04 * S(u) + 0.6, 0), "rotation": (-10, 0, 0)},
                 "leg_l": {"rotation": (60, 0, 0)}, "leg_r": {"rotation": (60, 0, 0)}, "tail": {"rotation": (-10, 0, 0)}}
-    return {"idle": clip(2.0, idle, J), "walk": clip(0.5, walk, J), "peck": clip(1.2, peck, J), "fly": clip(0.45 if o.get("small") else 0.7, fly, J)}
+    def die(u):
+        e = 1 - (1 - min(1, u * 1.5)) ** 2
+        s = o.get("size", 1.0)
+        return {"body": {"translation": (0, -0.1 * s * e, 0), "rotation": (0, 0, 85 * e)}, "head": {"rotation": (40 * e, 0, 0)},
+                "wing_l": {"rotation": (0, 0, 30 * e)}, "leg_l": {"rotation": (-40 * e, 0, 0)}, "leg_r": {"rotation": (-20 * e, 0, 0)}}
+    return {"idle": clip(2.0, idle, J), "walk": clip(0.5, walk, J), "peck": clip(1.2, peck, J), "fly": clip(0.45 if o.get("small") else 0.7, fly, J),
+            "die": clip(1.0, die, J)}
 
 
 def bat(o, rng):
@@ -783,7 +1047,17 @@ def bat_clips(o):
     def fly(u):
         return {"wing_l": {"rotation": (0, 0, 60 * S(u))}, "wing_r": {"rotation": (0, 0, -60 * S(u))},
                 "body": {"translation": (0.05 * S(u * 0.5), 0.06 * S(u + 0.25), 0)}}
-    return {"fly": clip(0.3, fly, J), "idle": clip(0.3, fly, J)}
+    def attack(u):
+        p = fly(u * 2 % 1)
+        k = math.sin(math.pi * u)
+        p["body"] = {"translation": (0, -0.9 * k, 0.6 * k), "rotation": (35 * k, 0, 0)}
+        return p
+
+    def die(u):
+        e = min(1, u * 1.2)
+        return {"body": {"translation": (0, -1.55 * e * e, 0), "rotation": (0, 0, 160 * e)},
+                "wing_l": {"rotation": (0, 0, 40 * e)}, "wing_r": {"rotation": (0, 0, -40 * e)}}
+    return {"fly": clip(0.3, fly, J), "idle": clip(0.3, fly, J), "attack": clip(0.8, attack, J), "die": clip(1.0, die, J)}
 
 
 def spider(o, rng):
@@ -821,7 +1095,21 @@ def spider_clips(o):
         for k in range(8):
             p[f"leg_{k}"] = {"rotation": (0, 3 * S(u + k * 0.1), 0)}
         return p
-    return {"idle": clip(2.0, idle, J), "walk": clip(0.5, walk, J)}
+    def attack(u):
+        k = math.sin(math.pi * min(1, u / 0.6))
+        p = {"body": {"rotation": (-25 * k, 0, 0), "translation": (0, 0.04 * k, 0.05 * k)}}
+        for i in range(8):
+            front = i % 4 == 0
+            p[f"leg_{i}"] = {"rotation": (-50 * k if front else 0, 0, (15 * k if front else 4 * k) * (1 if i < 4 else -1))}
+        return p
+
+    def die(u):
+        e = min(1, u * 1.5)
+        p = {"body": {"translation": (0, 0.05 * e, 0), "rotation": (0, 0, 180 * e)}}
+        for i in range(8):
+            p[f"leg_{i}"] = {"rotation": (0, 0, -60 * e * (1 if i < 4 else -1))}
+        return p
+    return {"idle": clip(2.0, idle, J), "walk": clip(0.5, walk, J), "attack": clip(0.9, attack, J), "die": clip(1.0, die, J)}
 
 
 def slime(o, rng):
@@ -846,7 +1134,19 @@ def slime_clips(o):
         air = max(0, S(k * 1.0 - 0.0)) if k < 0.5 else 0
         squash = 0.15 * max(0, -S(k))
         return {"body": {"translation": (0, 0.5 * air, 0), "scale": (1 + squash, 1 - squash + 0.1 * air, 1 + squash)}}
-    return {"idle": clip(1.2, idle, ["body"], paths=("scale",)), "walk": clip(0.9, hop, ["body"])}
+    def attack(u):
+        k = math.sin(math.pi * min(1, u / 0.5)); pre = max(0, 1 - u / 0.2) * min(1, u / 0.1)
+        return {"body": {"translation": (0, 0.25 * k, 0.4 * k), "scale": (1 + 0.15 * pre - 0.1 * k, 1 - 0.2 * pre + 0.25 * k, 1 + 0.15 * pre - 0.1 * k)}}
+
+    def hit(u):
+        k = math.sin(math.pi * u)
+        return {"body": {"scale": (1 + 0.25 * k, 1 - 0.3 * k, 1 + 0.25 * k)}}
+
+    def die(u):
+        e = min(1, u * 1.3)
+        return {"body": {"scale": (1 + 0.6 * e, max(0.05, 1 - 0.95 * e), 1 + 0.6 * e)}}
+    return {"idle": clip(1.2, idle, ["body"], paths=("scale",)), "walk": clip(0.9, hop, ["body"]),
+            "attack": clip(0.8, attack, ["body"]), "hit": clip(0.5, hit, ["body"]), "die": clip(1.0, die, ["body"])}
 
 
 def fish(o, rng):

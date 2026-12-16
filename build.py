@@ -6,14 +6,14 @@ import sys
 import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
-from lpk import palette, gltf, season             # noqa: E402
+from lpk import animate, characters, palette, gltf, season             # noqa: E402
 from lpk.geo import Mesh                          # noqa: E402
 from lpk.recipe import REGISTRY                   # noqa: E402
 import recipes.nature, recipes.props, recipes.terrain, recipes.terrain_props, recipes.biome_props  # noqa: E402,F401
 import recipes.buildings, recipes.building_props, recipes.landmarks, recipes.rooms, recipes.furniture  # noqa: E402,F401
-import recipes.characters  # noqa: E402,F401
+import recipes.characters, recipes.fx  # noqa: E402,F401
 
-VERSION = "0.8.0"
+VERSION = "0.9.0"
 OUT = pathlib.Path(__file__).parent / "dist"
 
 
@@ -52,14 +52,24 @@ def main():
         for var in r["variants"]:
             params = {k: v for k, v in var.items() if k not in ("seed", "suffix")}
             res = r["fn"](np.random.default_rng(var["seed"]), **params)
-            extra, rig = {}, None
+            extra, rig, movers = {}, None, None
             if isinstance(res, dict):
                 rig = res.get("rig")
-                parts, collider, extra = res["parts"], res.get("collider", "aabb"), res.get("extras", {})
+                parts, collider, extra = list(res["parts"]), res.get("collider", "aabb"), res.get("extras", {})
+                movers = res.get("movers")
             else:
                 mesh, collider = res if isinstance(res, tuple) else (res, "aabb")
                 parts = [(mesh, "palette")]
-            parts = list(parts) + ([] if rig else seasonal(r, var, parts))
+            if movers:                                  # moving sub-meshes join the main mesh as face ranges
+                m0 = parts[0][0]
+                for mv in movers:
+                    n0 = len(m0.f)
+                    m0 = m0 + mv["mesh"]
+                    mv["faces"] = np.arange(n0, len(m0.f))
+                parts[0] = (m0, parts[0][1])
+            parts = parts + ([] if rig else seasonal(r, var, parts))
+            if not rig:
+                rig = animate.ambient(r["id"], r["kit"], parts, np.random.default_rng(var["seed"] * 13 + 5), movers)
             allv = np.vstack([m.v for m, k in parts if len(m.v) and k not in ("snow", "leaves")])
             lo, hi = allv.min(0), allv.max(0)
             if collider == "aabb":
@@ -67,11 +77,19 @@ def main():
                             "size": (hi - lo).round(3).tolist()}
             vid = f"{r['id']}_{var['suffix']}" if var["suffix"] else r["id"]
             extras = {"id": vid, "kit": r["kit"], "collider": collider, **extra}
-            if rig:
-                extra = {**extra, "rig": {"joints": [j["name"] for j in rig["joints"]], "clips": {
-                    k: round(c["duration"], 3) for k, c in rig["clips"].items()}, "clip_order": list(rig["clips"])}}
-                extras["rig"] = extra["rig"]
-            tris = gltf.write_glb(OUT / "models" / f"{vid}.glb", parts, vid, extras, rig=rig)
+            has_water = any(k == "water" for m, k in parts if len(m.f))
+            if rig or has_water:
+                clips = {k: round(c["duration"], 3) for k, c in (rig["clips"] if rig else {}).items()}
+                if has_water and "ambient" not in clips:
+                    clips["ambient"] = gltf.WAVE_PERIOD
+                info = {"joints": [j["name"] for j in rig["joints"]] if rig else [], "clips": clips, "clip_order": list(clips),
+                        "autoplay": "ambient" if "ambient" in clips else None,
+                        "once": [c for c in clips if c in characters.ONCE]}
+                extra = {**extra, "rig": info}
+                extras["rig"] = info
+            tris, order, _ = gltf.write_glb(OUT / "models" / f"{vid}.glb", parts, vid, extras, rig=rig)
+            if (rig or has_water) and order != extra["rig"]["clip_order"]:
+                raise RuntimeError(f"{vid}: clip order {order} != {extra['rig']['clip_order']}")
             items.append({
                 "id": vid, "asset": r["id"], "name": f"{r['name']} ({var['suffix']})" if var["suffix"] else r["name"], "kit": r["kit"],
                 "tags": r["tags"], "file": f"models/{vid}.glb", "triangles": tris,

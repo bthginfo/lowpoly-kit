@@ -89,8 +89,8 @@ fn run(
     let Some(kit) = kit else { return };
     let Some(catalog) = catalogs.get(&kit.catalog) else { return };
     if !shot.spawned && shot.map.as_deref() == Some("figures") {
-        let figs = [("chr_blacksmith_a", "work"), ("chr_guard_a", "walk"), ("chr_villager_f_a", "wave"), ("chr_knight_a", "attack"),
-                    ("enemy_skeleton_warrior", "run"), ("animal_horse", "eat"), ("animal_dog", "walk"), ("chr_wizard_a", "idle")];
+        let figs = [("chr_knight_a", "block"), ("enemy_orc", "attack_heavy"), ("chr_wizard_a", "cast"), ("fx_magic_circle", "ambient"),
+                    ("chr_hunter_a", "shoot"), ("animal_wolf", "attack"), ("oak_b", "ambient"), ("fx_fire", "ambient")];
         for (i, (id, clip)) in figs.iter().enumerate() {
             commands.spawn((KitAsset::new(*id), KitAnimation::new(*clip),
                             Transform::from_xyz((i as f32 - 3.5) * 1.3, 0.0, 0.0).with_rotation(Quat::from_rotation_y(0.5))));

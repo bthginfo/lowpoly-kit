@@ -85,6 +85,12 @@ pub struct RigInfo {
     pub joints: Vec<String>,
     pub clips: HashMap<String, f32>,
     pub clip_order: Vec<String>,
+    /// Clip that loops on its own (wind, flames, water waves, windmill sails), if any.
+    #[serde(default)]
+    pub autoplay: Option<String>,
+    /// Clips that play once and hold their last pose (die, hit, attacks ...); all others loop.
+    #[serde(default)]
+    pub once: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -324,6 +330,8 @@ fn spawn_kit_assets(
                 KitRig {
                     graph: graph_assets.add(graph),
                     nodes: rig.clip_order.iter().cloned().zip(nodes).collect(),
+                    autoplay: rig.autoplay.clone(),
+                    once: rig.once.clone(),
                 }
             });
             e.insert(rig_graph.clone());
@@ -433,8 +441,9 @@ fn apply_colorway(
 
 // -------------------------------------------------------------- animation ---
 
-/// Clip to play on a rigged kit figure, e.g. `KitAnimation::new("walk")`. Changing it cross-fades.
-/// Clips: see the catalog entry's `rig.clips` (humans: idle, walk, run, work, wave, attack, sit, die).
+/// Clip to play on an animated kit asset, e.g. `KitAnimation::new("walk")`. Changing it cross-fades.
+/// Clips: see the catalog entry's `rig.clips`. Without this component a figure plays `idle` and an
+/// animated prop its `rig.autoplay` loop (wind, flames, water waves, sails).
 #[derive(Component, Debug, Clone, PartialEq)]
 pub struct KitAnimation {
     pub clip: String,
@@ -459,6 +468,8 @@ impl KitAnimation {
 pub struct KitRig {
     pub graph: Handle<AnimationGraph>,
     pub nodes: HashMap<String, AnimationNodeIndex>,
+    pub autoplay: Option<String>,
+    pub once: Vec<String>,
 }
 
 #[derive(Resource, Default)]
@@ -494,7 +505,9 @@ fn drive_animations(
     mut players: Query<(&mut AnimationPlayer, &mut AnimationTransitions)>,
 ) {
     for (root, rig, player, want, playing) in &roots {
-        let want = want.cloned().unwrap_or_else(|| KitAnimation::new("idle"));
+        let want = want.cloned().unwrap_or_else(|| {
+            KitAnimation::new(rig.autoplay.clone().unwrap_or_else(|| "idle".to_string()))
+        });
         let Some(&node) = rig.nodes.get(&want.clip).or_else(|| rig.nodes.values().next()) else { continue };
         let Ok((mut p, mut tr)) = players.get_mut(player.0) else { continue };
         let same = playing.is_some_and(|k| k.0 == want.clip && k.1 == want.speed);
@@ -504,7 +517,7 @@ fn drive_animations(
         let fade = if playing.is_some() && !same { want.fade } else { 0.0 };
         let active = tr.play(&mut p, node, std::time::Duration::from_secs_f32(fade));
         active.set_speed(want.speed);
-        if want.clip != "die" {
+        if !rig.once.contains(&want.clip) {
             active.repeat();
         }
         commands.entity(root).insert(KitPlaying(want.clip.clone(), want.speed));

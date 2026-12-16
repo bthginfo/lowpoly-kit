@@ -401,23 +401,25 @@ def windmill(rng):
     parts.append(lathe([(1.0, 0), (1.05, 0.2), (0.85, 0.9), (0.4, 1.5), (0.0, 1.65)], 8, C.ROOF, phase=math.pi / 8).move(0, y, 0))
     parts.append(cylinder(0.12, 0.12, 0.9, 6, C.TRIM_DARK).rot("x", 90).move(0, y + 0.55, 0.6))
     hub = np.array([0.0, y + 0.55, 1.5])
-    parts.append(icosphere(0.18, 1, C.TRIM_DARK).move(*hub))
+    sails = [icosphere(0.18, 1, C.TRIM_DARK).move(*hub)]
     for k in range(4):                                                                 # sails with lattice
         a = math.radians(20 + 90 * k)
         u = np.array([math.cos(a), math.sin(a), 0.0])
         v = np.array([-math.sin(a), math.cos(a), 0.0])
-        parts.append(_rod(hub, hub + u * 4.4, 0.07, C.TRIM_DARK, 4))
+        sails.append(_rod(hub, hub + u * 4.4, 0.07, C.TRIM_DARK, 4))
         for t in np.linspace(0.8, 4.3, 8):
-            parts.append(_rod(hub + u * t + v * 0.02, hub + u * t + v * 0.75, 0.025, C.TRIM, 4))
-        parts.append(_rod(hub + u * 0.8 + v * 0.75, hub + u * 4.3 + v * 0.75, 0.03, C.TRIM, 4))
+            sails.append(_rod(hub + u * t + v * 0.02, hub + u * t + v * 0.75, 0.025, C.TRIM, 4))
+        sails.append(_rod(hub + u * 0.8 + v * 0.75, hub + u * 4.3 + v * 0.75, 0.03, C.TRIM, 4))
         q = [hub + u * 1.0 + v * 0.08, hub + u * 4.2 + v * 0.08, hub + u * 4.2 + v * 0.72, hub + u * 1.0 + v * 0.72]
         if k % 2 == 0:
             V = [tuple(p + np.array([0, 0, 0.04])) for p in q] + [tuple(p + np.array([0, 0, 0.02])) for p in q]
-            parts.append(Mesh(V, [(0, 2, 1), (0, 3, 2), (4, 5, 6), (4, 6, 7)], [C.CREAM] * 4))
+            sails.append(Mesh(V, [(0, 2, 1), (0, 3, 2), (4, 5, 6), (4, 6, 7)], [C.CREAM] * 4))
     parts.append(slab(-1.0, 1.0, 1.0, 1.08, 1.25, 1.6, C.WOOD))                         # gallery stub
     for k in range(3):
         parts.append(slab(-0.45 + k * 0.45 - 0.2, -0.45 + k * 0.45 + 0.2, 0, 0.35, 1.7, 2.1, C.WOOD_LIGHT))   # sacks / crates
-    return _lm(parts, [2, 2], "timber", collider={"shape": "cylinder", "radius": 1.45, "height": 7.9})
+    res = _lm(parts, [2, 2], "timber", collider={"shape": "cylinder", "radius": 1.45, "height": 7.9})
+    res["movers"] = [{"name": "sails", "mesh": merge(*sails), "pivot": tuple(hub), "kind": "spin", "axis": (0, 0, -1)}]
+    return res
 
 
 @asset("chapel", "landmark", ["landmark", "europe", "church"], [{"seed": 1131, "suffix": ""}], name="Kapelle")
@@ -498,8 +500,10 @@ def watchtower(rng):
     for sx in (-1, 1):
         parts.append(pole(sx * 0.27, 0, 1.38, sx * 0.27, 4.6, 1.12, 0.035, C.WOOD, 5))
     parts.append(slab(-0.02, 0.02, 7.9, 8.8, -0.02, 0.02, C.TRIM_DARK))                    # banner
-    parts.append(slab(0.02, 0.62, 8.4, 8.78, -0.01, 0.01, C.RED))
-    return _lm(parts, [2, 2], "timber")
+    flag = merge(*[slab(0.02 + k * 0.15, 0.17 + k * 0.15, 8.4 - k * 0.01, 8.78 - k * 0.02, -0.01, 0.01, C.RED) for k in range(4)])
+    res = _lm(parts, [2, 2], "timber")
+    res["movers"] = [{"name": "flag", "mesh": flag, "pivot": (0.0, 8.6, 0.0), "kind": "wave", "axis": (0, 1, 0), "amp": 18.0}]
+    return res
 
 
 @asset("lighthouse", "landmark", ["landmark", "coast", "tower"], [{"seed": 1133, "suffix": ""}], name="Leuchtturm")

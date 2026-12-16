@@ -115,7 +115,7 @@ fn run_check(
             }
             let expected = catalog.assets.iter().filter(|a| a.rig.is_some()).count();
             assert_eq!(animated, expected, "rigged figures");
-            println!("HEADLESS CHECK PASSED: {total} assets, {} materials, {animated} animated figures", paths.len());
+            println!("HEADLESS CHECK PASSED: {total} assets, {} materials, {animated} animated assets", paths.len());
             exit.write(AppExit::Success);
         }
         _ => {}

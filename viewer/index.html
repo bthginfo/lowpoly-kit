@@ -18,6 +18,7 @@
   .chips { display:flex; gap:6px; background:var(--card); backdrop-filter:blur(8px); padding:4px; border-radius:12px; }
   .chips button { border:0; background:transparent; padding:6px 10px; border-radius:9px; font:inherit; color:var(--ink); cursor:pointer; }
   .chips button.on { background:var(--ink); color:#fff; }
+  #sky button { padding:6px 7px; }
   .info { position:fixed; left:12px; bottom:12px; max-width:min(360px, calc(100% - 24px)); background:var(--card);
     backdrop-filter:blur(8px); padding:10px 12px; border-radius:12px; }
   .info b { display:block; font-size:15px; }
@@ -44,6 +45,16 @@
     <button data-mode="dungeon">Dungeon</button>
     <button data-mode="grid">Katalog</button>
     <button data-mode="scene">Lager</button>
+  </div>
+  <div class="chips" id="sky">
+    <button data-w="clear" class="on" title="Klar">☀️</button>
+    <button data-w="rain" title="Regen">🌧️</button>
+    <button data-w="storm" title="Gewitter">⛈️</button>
+    <button data-w="snow" title="Schnee">❄️</button>
+    <button data-w="fog" title="Nebel">🌫️</button>
+    <button data-t="day" class="on" title="Tag">🌤️</button>
+    <button data-t="dusk" title="Abend">🌅</button>
+    <button data-t="night" title="Nacht">🌙</button>
   </div>
 </div>
 <div class="chips" id="levels" style="position:fixed;left:12px;top:60px;display:none"></div>
@@ -165,6 +176,11 @@ async function buildWorld(mapUrl, decor, chimneys) {
     const o = await kit.spawn(id, { biome: style });
     o.position.set(x, y, z); o.rotation.y = r * Math.PI / 2;
     world.add(o);
+    if (id === 'chimney' && assetById.fx_smoke) {                     // smoke from every chimney
+      const s = await kit.spawn('fx_smoke', { shadows: false });
+      s.position.set(x, y + assetById.chimney.bounds.max[1] - 0.05, z);
+      world.add(s);
+    }
   }));
   const W = grid[0].length, H = grid.length;
   world.position.sub(new THREE.Vector3((W - 1) * TS / 2, 0, (H - 1) * TS / 2));
@@ -480,10 +496,74 @@ function stepAgent(ag, dt) {
     o.position.y += (ag.target.y - o.position.y) * Math.min(1, step / Math.max(dist, 1e-3));
   }
 }
+// duels: two figures face each other and take turns attacking; slash and hit effects on top
+const DUNGEON_DUELS = [['chr_adventurer_a', 'enemy_skeleton_warrior', 12, 8, 0, 0.3], ['chr_knight_a', 'enemy_orc', 10, 3, 0.2, 0.4],
+  ['chr_wizard_a', 'enemy_spider_giant', 4, 9, 0, 0.2], ['chr_explorer_a', 'enemy_slime_green', 2, 4, 0, 0.2]];
+const TOWN_DUELS = [['chr_legionary_a', 'chr_legionary_b', 13, 7, 0, 0], ['chr_samurai_b', 'chr_ninja_a', 27, 7, 0.4, 0.6],
+  ['chr_guard_b', 'chr_knight_b', 7, 19, 0, 0]];
+const TERRAIN_DUELS = [['chr_hunter_a', 'animal_wolf', 1, 11, 0.4, 0]];
+async function addDuels(world, list, yAt) {
+  world.userData.duels ??= [];
+  for (const [ia, ib, i, j, dx, dz] of list) {
+    if (!assetById[ia] || !assetById[ib]) continue;
+    const [a, b] = await Promise.all([kit.spawn(ia), kit.spawn(ib)]);
+    const c = new THREE.Vector3(i * TS + dx, yAt(i, j), j * TS + dz);
+    const gap = 0.55 + (assetById[ib].bounds.max[2] - assetById[ib].bounds.min[2]) * 0.4;
+    a.position.copy(c).add(new THREE.Vector3(-gap / 2 - 0.3, 0, 0)); a.rotation.y = Math.PI / 2;
+    b.position.copy(c).add(new THREE.Vector3(gap / 2 + 0.3, 0, 0)); b.rotation.y = -Math.PI / 2;
+    world.add(a, b);
+    for (const o of [a, b]) kit.play(o, has(o, 'combat_idle') ? 'combat_idle' : 'idle');
+    world.userData.duels.push({ a, b, t: rnd() * 1.5, turn: rnd() < 0.5 ? 0 : 1, hitAt: null, world });
+  }
+}
+const has = (o, c) => o.userData.kit.rig?.clips?.[c] !== undefined;
+const ATTACKS = ['attack', 'attack_thrust', 'attack_heavy', 'kick', 'cast'];
+async function burst(world, id, pos, yaw) {
+  if (!assetById[id]) return;
+  const f = await kit.spawn(id, { shadows: false });
+  f.position.copy(pos); f.rotation.y = yaw; world.add(f);
+  kit.play(f, 'play');
+  setTimeout(() => world.remove(f), (assetById[id].rig.clips.play || 1) * 1000 + 100);
+}
+function stepDuel(d, dt) {
+  d.t -= dt;
+  const [att, def] = d.turn ? [d.b, d.a] : [d.a, d.b];
+  if (d.hitAt !== null) {
+    d.hitAt -= dt;
+    if (d.hitAt <= 0) {
+      d.hitAt = null;
+      const r = rnd(), human = has(def, 'block');
+      const react = human ? (r < 0.4 ? 'block' : r < 0.65 ? 'dodge' : 'hit') : 'hit';
+      kit.play(def, has(def, react) ? react : 'idle', { fade: 0.08 });
+      const chest = def.position.clone().add(new THREE.Vector3(0, (def.userData.kit.character?.height || 1) * 0.6, 0));
+      if (react !== 'dodge') burst(d.world, 'fx_hit', chest, 0);
+    }
+  }
+  if (d.t <= 0) {
+    if (d.phase === 'attack') {
+      d.phase = 'rest'; d.t = 0.5 + rnd() * 0.6;
+      for (const o of [d.a, d.b]) kit.play(o, has(o, 'combat_idle') ? 'combat_idle' : 'idle', { fade: 0.25 });
+      d.turn ^= 1;
+    } else {
+      const opts = ATTACKS.filter(c => has(att, c) && (c !== 'cast' || /wizard|shaman|cultist/.test(att.userData.kit.id)));
+      const c = opts[Math.floor(rnd() * opts.length)] || 'attack';
+      kit.play(att, c, { fade: 0.1 });
+      const dur = att.userData.kit.rig.clips[c] || 0.9;
+      d.phase = 'attack'; d.t = dur + 0.15; d.hitAt = dur * (c === 'attack_heavy' ? 0.55 : 0.4);
+      if (c !== 'kick' && c !== 'cast' && att.userData.kit.character?.rig === 'human') burst(d.world, 'fx_slash', att.position, att.rotation.y);
+      if (c === 'cast') burst(d.world, 'fx_hit', def.position.clone().add(new THREE.Vector3(0, 1, 0)), 0);
+    }
+  }
+}
+
 function stepLife(dt) {
   let any = false;
-  for (const w of Object.values(worlds)) if (w.visible && w.userData.agents) { any = true; for (const ag of w.userData.agents) stepAgent(ag, dt); }
+  for (const w of Object.values(worlds)) if (w.visible) {
+    if (w.userData.agents) { any = true; for (const ag of w.userData.agents) stepAgent(ag, dt); }
+    if (w.userData.duels) { any = true; for (const d of w.userData.duels) stepDuel(d, dt); }
+  }
   if (shown.visible && shown.children.some(o => o.userData.mixer)) any = true;
+  if (Object.values(worlds).some(w => w.visible)) any = true;   // ambient loops (wind, water, flames)
   return any;
 }
 
@@ -537,8 +617,18 @@ async function getWorld(name) {
     if (!shot.has('map') && !shot.has('rooms')) {
       if (name === 'towns' || name === 'terrain') {
         const g = w.userData.grid;
-        await addLife(w, name === 'towns' ? TOWN_LIFE : TERRAIN_LIFE, (i, j) => (g[j] && g[j][i] ? g[j][i][0] * LH : 0));
-      } else await addLife(w, name === 'interior' ? INTERIOR_LIFE : DUNGEON_LIFE, () => 0);
+        const yAt = (i, j) => (g[j] && g[j][i] ? g[j][i][0] * LH : 0);
+        await addLife(w, name === 'towns' ? TOWN_LIFE : TERRAIN_LIFE, yAt);
+        await addDuels(w, name === 'towns' ? TOWN_DUELS : TERRAIN_DUELS, yAt);
+      } else {
+        await addLife(w, name === 'interior' ? INTERIOR_LIFE : DUNGEON_LIFE, () => 0);
+        if (name === 'dungeon') {
+          await addDuels(w, DUNGEON_DUELS, () => 0);
+          for (const [id, i, j, dx, dz] of [['fx_magic_circle', 14, 8, 0, 0.6], ['fx_fire', 11, 3, 0.4, 0.2], ['fx_heal', 16, 9, 0, 0]]) {
+            const o = await kit.spawn(id, { shadows: false }); o.position.set(i * TS + dx, 0, j * TS + dz); w.add(o);
+          }
+        }
+      }
     }
     scene.add(w);
   }
@@ -552,7 +642,7 @@ const GROUPS = [
   ['Mauern', a => a.kit === 'fort'], ['Wahrzeichen', a => a.kit === 'landmark'],
   ['Dorf', a => ['village', 'camp', 'debris'].includes(a.kit) || (a.kit === 'building' && !/^(bld_|roof|dormer)/.test(a.id))],
   ['Räume', a => a.kit === 'room' && !a.id.endsWith('_ceiling')], ['Möbel', a => a.kit === 'furniture'], ['Dungeon', a => a.kit === 'dungeon'],
-  ['Figuren', a => a.kit === 'character'], ['Gegner', a => a.kit === 'enemy'], ['Tiere', a => a.kit === 'animal'],
+  ['Figuren', a => a.kit === 'character'], ['Gegner', a => a.kit === 'enemy'], ['Tiere', a => a.kit === 'animal'], ['Effekte', a => a.kit === 'fx'],
 ];
 const shown = new THREE.Group(); scene.add(shown);
 const spawned = new Map();
@@ -567,7 +657,7 @@ async function show(ids) {
   }));
   shown.clear(); objs.forEach(o => {
     o.scale.setScalar(1); o.rotation.set(0, 0, 0); shown.add(o);
-    if (o.userData.kit.rig && !o.userData.action) kit.play(o, o.userData.kit.character?.hover ? 'fly' : 'idle');
+    if (o.userData.kit.character && !o.userData.action) kit.play(o, o.userData.kit.character?.hover ? 'fly' : 'idle');
   });
   return objs;
 }
@@ -581,7 +671,7 @@ async function layoutGrid() {
   const list = catalog.assets.filter(GROUPS[group][1]);
   const objs = await show(list.map(a => a.id));
   const size = a => Math.max(a.bounds.max[0] - a.bounds.min[0], a.bounds.max[2] - a.bounds.min[2]);
-  const figs = list.every(a => a.rig);
+  const figs = list.every(a => a.character);
   const cell = figs ? Math.max(1.3, Math.min(4, Math.max(...list.map(size)) + 0.5)) : Math.max(3.4, Math.min(16, Math.max(...list.map(size)) + 1.2));
   const cols = Math.max(3, Math.ceil(Math.sqrt(list.length * 1.6))), rows = Math.ceil(list.length / cols);
   objs.forEach((m, i) => {
@@ -606,6 +696,7 @@ async function layoutScene() {
   return 16;
 }
 
+let lastIndoor = false;
 async function setMode(m) {
   mode = m;
   document.querySelectorAll('#modes button').forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
@@ -614,8 +705,6 @@ async function setMode(m) {
   for (const w of Object.values(worlds)) w.visible = false;
   shown.visible = false;
   const indoor = mode === 'interior' || mode === 'dungeon' || mode === 'house';
-  hemi.intensity = mode === 'dungeon' ? 0.55 : 1.3; sun.intensity = mode === 'dungeon' ? 1.2 : 2.4;
-  scene.background.set(mode === 'dungeon' ? '#1f2226' : '#dfe7f0'); scene.fog.color.copy(scene.background);
   if (mode === 'terrain' || mode === 'towns' || indoor) {
     const w = mode === 'house' ? worlds.house : await getWorld(mode);
     if (mode !== m) return;
@@ -634,7 +723,9 @@ async function setMode(m) {
   sun.position.set(half * 0.75, half * 1.2, half * 0.5); sun.shadow.camera.updateProjectionMatrix();
   const k = Math.max(1, Math.sqrt(1.6 / camera.aspect));
   camera.position.sub(controls.target).multiplyScalar(k).add(controls.target);
-  scene.fog.near = span * 1.6 * k; scene.fog.far = span * 3.4 * k;
+  fogSpan = span * k;
+  applyLight();
+  if (precip.length || clouds.length || (indoor !== lastIndoor)) { lastIndoor = indoor; setSky(); }
   showLevels();
   controls.update(); requestRender();
 }
@@ -660,10 +751,10 @@ renderer.domElement.addEventListener('pointerup', e => {
   const canEnter = mode === 'towns' && piece && piece.cell && /^(bld_|roof_|dormer)/.test(piece.id) && !/_ruin/.test(piece.id);
   document.getElementById('info').innerHTML =
     `<b>${a.name}</b><span>${a.triangles} Dreiecke · ${sz} m${extra}</span><br><code>${a.file}</code>` +
-    (a.rig ? '<div id="clips" style="display:flex;flex-wrap:wrap;gap:5px;margin-top:8px"></div>' : '') +
+    (a.rig && a.rig.clip_order.length > (a.rig.autoplay ? 1 : 0) ? '<div id="clips" style="display:flex;flex-wrap:wrap;gap:5px;margin-top:8px"></div>' : '') +
     (canEnter ? '<br><button id="enter" style="margin-top:8px;border:0;border-radius:9px;padding:7px 12px;background:#22271f;color:#fff;font:inherit">Betreten</button>' : '');
   if (canEnter) document.getElementById('enter').onclick = () => enterHouse(piece.cell[0], piece.cell[1]);
-  if (a.rig) {
+  if (document.getElementById('clips')) {
     const box = document.getElementById('clips');
     const agent = Object.values(worlds).flatMap(w => w.userData.agents || []).find(ag => ag.o === o);
     for (const c of Object.keys(a.rig.clips)) {
@@ -681,7 +772,7 @@ const clock = new THREE.Clock();
 function frame() {
   pending = false;
   const dt = Math.min(clock.getDelta(), 0.1);
-  const alive = stepLife(dt);
+  const alive = stepLife(dt) | stepSky(dt);
   if (alive) kit.update(dt);
   if (controls.update() || alive) requestRender();
   renderer.render(scene, camera);
@@ -692,10 +783,106 @@ addEventListener('resize', () => {
   renderer.setSize(innerWidth, innerHeight); requestRender();
 });
 
+// ------------------------------------------------------------ weather and time of day
+const sky = { weather: shot.get('weather') || 'clear', time: shot.get('time') || 'day' };
+const TIMES = {      // sun, hemi, sky colour, sun colour, glow (emissive), exposure
+  day: { sun: 2.4, hemi: 1.3, bg: '#dfe7f0', sunc: '#fff3dd', glow: 1, exp: 1.05 },
+  dusk: { sun: 1.4, hemi: 0.75, bg: '#e9b48f', sunc: '#ffb070', glow: 1.8, exp: 1.0 },
+  night: { sun: 0.35, hemi: 0.32, bg: '#18223a', sunc: '#9fb6ff', glow: 2.8, exp: 1.15 },
+};
+const WEATHER = {    // light factor, fog factor, sky tint, wind (ambient loop speed), precipitation fx
+  clear: { light: 1, fog: 1, tint: null, wind: 1, fx: null },
+  rain: { light: 0.62, fog: 0.55, tint: '#9aa6b2', wind: 1.7, fx: 'fx_rain' },
+  storm: { light: 0.42, fog: 0.45, tint: '#5d6672', wind: 2.8, fx: 'fx_rain_heavy' },
+  snow: { light: 0.8, fog: 0.5, tint: '#d9dee6', wind: 1.2, fx: 'fx_snowfall' },
+  fog: { light: 0.7, fog: 0.22, tint: '#cfd4d6', wind: 0.6, fx: null },
+};
+const weatherGroup = new THREE.Group(); scene.add(weatherGroup);
+let precip = [], clouds = [], nextBolt = 3, flashT = 0;
+async function setSky(w = sky.weather, t = sky.time) {
+  sky.weather = w; sky.time = t;
+  document.querySelectorAll('#sky [data-w]').forEach(b => b.classList.toggle('on', b.dataset.w === w));
+  document.querySelectorAll('#sky [data-t]').forEach(b => b.classList.toggle('on', b.dataset.t === t));
+  // precipitation volumes (4 x 4 m each) in a 5 x 5 block that follows the camera target
+  weatherGroup.clear(); precip = []; clouds = [];
+  const indoor = ['interior', 'dungeon', 'house'].includes(mode);
+  let fxId = WEATHER[w].fx;
+  if (!fxId && kit.colorway === 'autumn' && w === 'clear' && !indoor) fxId = 'fx_falling_leaves';
+  if (fxId && !indoor && assetById[fxId]) {
+    const n = fxId === 'fx_falling_leaves' ? 3 : 5;
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+      const o = await kit.spawn(fxId, { shadows: false });
+      o.userData.cell = [i - (n - 1) / 2, j - (n - 1) / 2];
+      weatherGroup.add(o); precip.push(o);
+    }
+  }
+  if (!indoor && w !== 'fog') {
+    const cid = (w === 'rain' || w === 'storm') ? 'fx_cloud_storm' : 'fx_cloud';
+    const nc = w === 'clear' ? 4 : 9;
+    for (let k = 0; k < nc; k++) {
+      const o = await kit.spawn(cid, { shadows: true });
+      o.userData.drift = [k * 2.4 + (k % 2) * 0.7, 30 + (k * 7) % 12, 0.02 + (k % 3) * 0.008, 10 + (k % 3) * 1.5];
+      o.scale.setScalar(1 + (k % 3) * 0.4);
+      weatherGroup.add(o); clouds.push(o);
+    }
+  }
+  kit.setWind(WEATHER[w].wind);
+  applyLight();
+  requestRender();
+}
+function applyLight() {
+  const T = TIMES[sky.time], W = WEATHER[sky.weather];
+  const dungeon = mode === 'dungeon';
+  const bg = new THREE.Color(T.bg);
+  if (W.tint) bg.lerp(new THREE.Color(W.tint), sky.time === 'night' ? 0.25 : 0.65);
+  if (dungeon) bg.set('#1f2226');
+  scene.background.copy(bg); scene.fog.color.copy(bg);
+  hemi.intensity = (dungeon ? 0.55 : T.hemi * W.light) + flashT * 3;
+  sun.intensity = dungeon ? 1.2 : T.sun * W.light;
+  sun.color.set(T.sunc);
+  renderer.toneMappingExposure = T.exp;
+  kit.setGlow(dungeon ? 1.6 : T.glow * (W.light < 0.7 ? 1.3 : 1));
+  const span = fogSpan || 60;
+  scene.fog.near = span * 1.6 * W.fog * (sky.weather === 'fog' ? 0.15 : 1);
+  scene.fog.far = span * 3.4 * W.fog;
+}
+let fogSpan = 0;
+function stepSky(dt) {
+  if (!precip.length && !clouds.length) return false;
+  const tgt = controls.target, cs = 4;
+  const gx = Math.round(tgt.x / cs) * cs, gz = Math.round(tgt.z / cs) * cs;
+  for (const o of precip) o.position.set(gx + o.userData.cell[0] * cs, tgt.y - 0.5, gz + o.userData.cell[1] * cs);
+  for (const o of clouds) {
+    const d = o.userData.drift;
+    d[0] += dt * d[2] * WEATHER[sky.weather].wind;              // slow drift on a ring around the scene
+    const R = Math.max(d[1], (fogSpan || 40) * 0.7);
+    const back = Math.atan2(camera.position.z - tgt.z, camera.position.x - tgt.x) + Math.PI;   // behind the scene
+    const a = back + 1.3 * Math.sin(d[0]);
+    o.position.set(tgt.x + Math.cos(a) * R, tgt.y + d[3], tgt.z + Math.sin(a) * R);
+  }
+  if (sky.weather === 'storm') {
+    nextBolt -= dt;
+    if (nextBolt <= 0) {
+      nextBolt = 3 + Math.random() * 5;
+      kit.spawn('fx_lightning', { shadows: false }).then(o => {
+        o.position.set(tgt.x + (Math.random() - 0.5) * 24, tgt.y, tgt.z + (Math.random() - 0.5) * 24);
+        weatherGroup.add(o); kit.play(o, 'play');
+        setTimeout(() => weatherGroup.remove(o), 900);
+        flashT = 1;
+      });
+    }
+    if (flashT > 0) { flashT = Math.max(0, flashT - dt * 5); applyLight(); }
+  }
+  return true;
+}
+document.querySelectorAll('#sky [data-w]').forEach(b => b.onclick = () => setSky(b.dataset.w, sky.time));
+document.querySelectorAll('#sky [data-t]').forEach(b => b.onclick = () => setSky(sky.weather, b.dataset.t));
+
 async function setColorway(cw) {
   await kit.setColorway(cw);
   ground.material.color.set({ summer: '#a9bf86', autumn: '#b9b07a', winter: '#e6ecef' }[cw] || '#a9bf86');
   document.querySelectorAll('#colorways button').forEach(b => b.classList.toggle('on', b.dataset.cw === cw));
+  if (setSky.ready) await setSky();
   requestRender();
 }
 const cwNames = { summer: 'Sommer', autumn: 'Herbst', winter: 'Winter' };
@@ -707,11 +894,12 @@ for (const cw of Object.keys(catalog.palette.colorways)) {
 if (shot.has('enter')) { await getWorld('towns'); const [ei, ej] = shot.get('enter').split(',').map(Number); await enterHouse(ei, ej, Number(shot.get('level') || 0)); }
 else await setMode(shot.get('mode') || 'terrain');
 await setColorway(shot.get('cw') || 'summer');
+setSky.ready = true; await setSky();
 document.getElementById('loading').remove();
 if (shot.has('cam')) { const c = shot.get('cam').split(',').map(Number); camera.position.set(c[0], c[1], c[2]); controls.target.set(c[3] || 0, c[4] || 0, c[5] || 0); }
 if (shot.has('shot')) {
   controls.enableDamping = false; controls.update();
-  for (let k = 0; k < Number(shot.get('t') || 12); k++) { stepLife(0.1); kit.update(0.1); }
+  for (let k = 0; k < Number(shot.get('t') || 12); k++) { stepLife(0.1); stepSky(0.1); kit.update(0.1); }
   renderer.render(scene, camera); window.__ready = true;
 }
 </script>

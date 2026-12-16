@@ -266,9 +266,12 @@ Blickrichtung +Z. Die Clips laufen auf der Stelle, bewegt wird die Figur vom Spi
 
 | Kit | Rig | Clips |
 |---|---|---|
-| `character` | `human` (16 Gelenke) | idle, walk, run, work, wave, attack, sit, die |
-| `enemy` | `human`, `blob`, `bat`, `spider` | wie Mensch bzw. idle, walk, fly |
-| `animal` | `quadruped`, `bird`, `fish` | idle, walk, run, eat · idle, walk, peck, fly · idle, walk |
+| `character` | `human` (16 Gelenke) | 27 Clips: idle, walk, run, sneak, work, wave, talk, cheer, dance, drink, interact, sit, sleep, jump · Kampf: combat_idle, attack (Hieb), attack_thrust (Stich), attack_heavy (beidhändig), kick, throw, shoot (Bogen), cast (Zauber), block, dodge, hit, die, die_forward |
+| `enemy` | `human`, `blob`, `bat`, `spider` | wie Mensch · Schleim: idle, walk, attack, hit, die · Fledermaus: fly, attack, die · Spinne: idle, walk, attack, die |
+| `animal` | `quadruped`, `bird`, `fish` | idle, walk, run, eat, attack, hit, die, sleep · idle, walk, peck, fly, die · idle, walk |
+
+Clips in `rig.once` (Angriffe, Treffer, Tod, Sprung …) laufen einmal und halten die letzte Pose,
+alle anderen loopen.
 
 **Menschen** (`chr_*`, je 2 bis 4 Varianten mit Haut- und Haarfarben der Region):
 Europa (Dorfbewohner, Bäuerin, Bauer, Schmied, Händler, Bäckerin, Wache, Ritter, Adlige, König,
@@ -302,6 +305,35 @@ commands.spawn((KitAsset::new("chr_guard_a"), KitAnimation::new("walk"), Transfo
 
 Im Viewer laufen in Städten, Gelände, Innenräumen, betretenen Häusern und im Dungeon
 Bewohner, Händler, Wachen, Tiere und Gegner herum; ein Tipp auf eine Figur zeigt ihre Clips.
+
+## Animation der Welt
+
+Nicht nur Figuren bewegen sich. Der Generator riggt passende Modelle automatisch und gibt ihnen
+einen loopenden Clip `ambient` (`rig.autoplay`), den beide Adapter beim Spawnen selbst starten:
+
+| Was | Wie |
+|---|---|
+| Wind | Kiefern, Eichen, Akazien, Palmen, Büsche, Totholz, Gras, Blumen, Farne, Schilf, Seetang: Krone neigt sich, Blattsektoren rascheln mit eigener Phase, Halme wiegen sich vom Boden aus |
+| Feuer | jede Flamme (Lagerfeuer, Fackeln, Kamin, Kerzen, Kronleuchter, Feuerschalen) flackert einzeln |
+| Wasser | Wasserflächen haben zwei Wellen-Morph-Targets; das Muster ist 2-m-periodisch und symmetrisch, deshalb laufen die Wellen nahtlos über Kachelgrenzen und gedrehte Kacheln |
+| Mechanik | Windmühlenflügel drehen sich, Fahnen flattern |
+
+Die Ruhepose ist das unveränderte Modell, Engines ohne Animation sehen also dasselbe wie vorher.
+three.js: `kit.setWind(k)` ändert das Tempo aller Ambient-Loops (Sturm), `kit.setGlow(k)` die
+Leuchtkraft von Feuer und Lampen (Nacht). Bevy: Ambient-Loops laufen automatisch,
+`KitAnimation` überschreibt den Clip.
+
+### Effekte (`kit: fx`)
+
+| Loops (`ambient`) | Einmalig (`play`) |
+|---|---|
+| Regen, Starkregen, Schneefall, fallendes Laub (je 4 × 4 × 6 m, kachelbar), Wolke, Gewitterwolke, Rauch (hell/dunkel, auf Schornsteine), Feuer (klein/groß, mit Funken), Glühwürmchen, Magiekreis (blau/Feuer), Heilung, Zauberblitz (Projektil) | Hiebspur, Treffer, Explosion, Blitz, Spritzer, Staubwolke · statisch: Pfeil |
+
+Im Viewer: Wetter (klar, Regen, Gewitter mit Blitzen, Schnee, Nebel) und Tageszeit (Tag, Abend,
+Nacht) in der Leiste oben. Regen und Schnee folgen der Kamera, im Herbst fällt Laub, Sturm
+beschleunigt den Wind, nachts leuchten Feuer und Lampen stärker. Schornsteine rauchen. In Städten,
+Gelände und Dungeon kämpfen Paare gegeneinander (Angriffe, Block, Ausweichen, Treffer mit Hiebspur
+und Trefferblitz).
 
 ## Jahreszeiten
 
@@ -388,7 +420,7 @@ Materials gegen `palettes/<name>.png` tauschen.
 - alle GLBs fehler- und warnungsfrei im Khronos-`gltf-validator` (`npm run validate`)
 - Gelände-Nähte und Biom-Übergänge auf 60 zufälligen Karten + Demo-Welt, Dachabdeckung und -höhe auf zufälligen Gebäuden (`tools/check_seams.py`)
 - Gelände- und Gebäude-Auflösung identisch in Python, JavaScript und Rust (`tools/check_autotile.py`)
-- Bevy lädt alle Modelle headless, Collider stimmen, Colorway-Tausch greift
+- Bevy lädt alle Modelle headless, Collider stimmen, Colorway-Tausch greift, jedes animierte Asset spielt einen Clip
 
 Release: Tag `v0.1.0` pushen → CI hängt `lowpoly-kit-v0.1.0.zip` + `catalog.json` an ein
 GitHub-Release (zählt nicht gegen den Actions-Speicher).

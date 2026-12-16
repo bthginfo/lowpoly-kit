@@ -4,10 +4,10 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-bevy = { version = "0.20.1", default-features = false, features = ["default_app", "std", "multi_threaded", "bevy_gltf", "bevy_pbr", "scene", "png", "bevy_animation", "gltf_animation"] }
+bevy = { version = "0.20.1", default-features = false, features = ["default_app", "std", "multi_threaded", "bevy_gltf", "bevy_pbr", "scene", "png", "bevy_animation", "gltf_animation", "morph_animation"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 [dev-dependencies]
 # Extra features only for the preview example (camera, tonemapping, screenshots).
-bevy = { version = "0.20.1", default-features = false, features = ["default_app", "std", "multi_threaded", "bevy_gltf", "bevy_pbr", "scene", "png", "bevy_animation", "gltf_animation", "bevy_core_pipeline", "tonemapping_luts", "zstd_rust"] }
+bevy = { version = "0.20.1", default-features = false, features = ["default_app", "std", "multi_threaded", "bevy_gltf", "bevy_pbr", "scene", "png", "bevy_animation", "gltf_animation", "morph_animation", "bevy_core_pipeline", "tonemapping_luts", "zstd_rust"] }

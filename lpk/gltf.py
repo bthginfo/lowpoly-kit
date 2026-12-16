@@ -18,26 +18,59 @@ def _pad(b, fill=b"\0"):
     return b + fill * (-len(b) % 4)
 
 
-def write_glb(path, parts, name, extras, colorway="summer", rig=None):
-    """parts: Mesh, or list of (Mesh, "palette" | "water"). Returns triangle count.
+WAVE_AMP = 0.022          # metres, water surface morph targets
+WAVE_PERIOD = 4.0         # seconds; every ambient clip uses this period (or a divisor of it)
 
-    rig (optional, skinned characters): {"joints": [{"name", "parent" (index or -1), "head" (x, y, z)}],
-    "face_joint": [joint index per face of parts[0]] (rigid skinning), "clips": {name: {"duration",
-    "tracks": {joint: {"rotation": [(t, (x, y, z, w))], "translation": [(t, (dx, dy, dz))]}}}}}.
-    Translations are offsets from the joint's rest position."""
+
+def wave_targets(v):
+    """Two morph targets for water surfaces. Even, 2 m-periodic functions of the local x/z, so they
+    agree across tile borders and quarter-turn rotations (terrain tiles are 2 m and rotate)."""
+    x, z = v[:, 0], v[:, 2]
+    t1 = 0.5 * (np.cos(np.pi * x) + np.cos(np.pi * z))
+    t2 = np.cos(np.pi * x) * np.cos(np.pi * z) * 0.8 + 0.2 * np.cos(2 * np.pi * x) * np.cos(2 * np.pi * z)
+    out = []
+    for t in (t1, t2):
+        d = np.zeros_like(v); d[:, 1] = t * WAVE_AMP
+        out.append(d.astype(np.float32))
+    return out
+
+
+def wave_weights(duration=WAVE_PERIOD, n=17):
+    ts = np.linspace(0, duration, n).astype(np.float32)
+    ph = 2 * np.pi * ts / WAVE_PERIOD
+    w = np.stack([np.sin(ph), np.cos(ph)], 1).astype(np.float32)
+    return ts, w.reshape(-1)
+
+
+def write_glb(path, parts, name, extras, colorway="summer", rig=None):
+    """parts: Mesh, or list of (Mesh, "palette" | "water" | ...). Returns triangle count.
+
+    rig (optional): {"joints": [{"name", "parent" (index or -1), "head" (x, y, z)}],
+    "face_joint": [joint per face of parts[0]] or "part_joints": [per part: array or None (= joint 0)]
+    (rigid skinning), "clips": {name: {"duration", "tracks": {joint: {"rotation": [(t, (x, y, z, w))],
+    "translation": [(t, (dx, dy, dz))], "scale": [(t, (sx, sy, sz))]}}}}, "water_clip": clip name that
+    also drives the water waves}. Translations are offsets from the joint's rest position.
+
+    Water parts go into their own mesh (child node "water") with two wave morph targets; without a rig
+    they get a clip "ambient" that animates the waves."""
     if not isinstance(parts, list):
         parts = [(parts, "palette")]
-    clean, fjoint = [], None
+    pj_in = None
+    if rig:
+        pj_in = rig.get("part_joints") or [rig.get("face_joint")] + [None] * (len(parts) - 1)
+    clean, cjoints = [], []
     for pi, (m, k) in enumerate(parts):
+        fj = None
         if len(m.f):
             t = m.v[m.f]
             area = np.linalg.norm(np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]), axis=1)
             keep = area > 1e-9
-            if rig and pi == 0:
-                fjoint = np.asarray(rig["face_joint"])[keep]
+            if rig:
+                src = pj_in[pi] if pi < len(pj_in) else None
+                fj = np.asarray(src)[keep] if src is not None else np.zeros(int(keep.sum()), int)
             m = type(m)(m.v, m.f[keep], m.c[keep])
         if len(m.f):
-            clean.append((m, k))
+            clean.append((m, k)); cjoints.append(fj)
     parts = clean
     kinds = []
     for _, k in parts:
@@ -54,35 +87,37 @@ def write_glb(path, parts, name, extras, colorway="summer", rig=None):
             v["target"] = target
         blobs.append(b); views.append(v); return len(views) - 1
 
-    prims, tris_total = [], 0
-    for mesh, kind in parts:
+    def acc(arr, ctype, typ, target=None, minmax=False, normalized=False):
+        a = {"bufferView": add_view(arr.tobytes(), target), "componentType": ctype, "count": len(arr), "type": typ}
+        if minmax:
+            a["min"] = arr.min(0).tolist(); a["max"] = arr.max(0).tolist()
+        if normalized:
+            a["normalized"] = True
+        accessors.append(a); return len(accessors) - 1
+
+    solid_prims, water_prims, tris_total = [], [], 0
+    for (mesh, kind), fj in zip(parts, cjoints):
         tris = mesh.v[mesh.f].astype(np.float32)
         pos = tris.reshape(-1, 3)
         nrm = np.repeat(mesh.face_normals().astype(np.float32), 3, axis=0)
         uv = np.repeat(np.array([palette.uv(c) for c in mesh.c], np.float32), 3, axis=0)
         n = len(pos)
         idx = np.arange(n, dtype=np.uint16 if n < 65536 else np.uint32)
-        a0 = len(accessors)
-        accessors += [
-            {"bufferView": add_view(pos.tobytes(), 34962), "componentType": 5126, "count": n, "type": "VEC3",
-             "min": pos.min(0).tolist(), "max": pos.max(0).tolist()},
-            {"bufferView": add_view(nrm.tobytes(), 34962), "componentType": 5126, "count": n, "type": "VEC3"},
-            {"bufferView": add_view(uv.tobytes(), 34962), "componentType": 5126, "count": n, "type": "VEC2"},
-            {"bufferView": add_view(idx.tobytes(), 34963),
-             "componentType": 5123 if idx.dtype == np.uint16 else 5125, "count": n, "type": "SCALAR"},
-        ]
-        prim = {"attributes": {"POSITION": a0, "NORMAL": a0 + 1, "TEXCOORD_0": a0 + 2},
-                "indices": a0 + 3, "material": kinds.index(kind)}
-        if rig:
-            fj = fjoint if (mesh is parts[0][0]) else np.zeros(len(mesh.f), int)
-            jnt = np.zeros((n, 4), np.uint8); jnt[:, 0] = np.repeat(fj, 3)
-            wgt = np.zeros((n, 4), np.uint8); wgt[:, 0] = 255
-            accessors += [
-                {"bufferView": add_view(jnt.tobytes(), 34962), "componentType": 5121, "count": n, "type": "VEC4"},
-                {"bufferView": add_view(wgt.tobytes(), 34962), "componentType": 5121, "normalized": True, "count": n, "type": "VEC4"}]
-            prim["attributes"]["JOINTS_0"] = len(accessors) - 2
-            prim["attributes"]["WEIGHTS_0"] = len(accessors) - 1
-        prims.append(prim)
+        prim = {"attributes": {"POSITION": acc(pos, 5126, "VEC3", 34962, minmax=True),
+                               "NORMAL": acc(nrm, 5126, "VEC3", 34962),
+                               "TEXCOORD_0": acc(uv, 5126, "VEC2", 34962)},
+                "indices": acc(idx, 5123 if idx.dtype == np.uint16 else 5125, "SCALAR", 34963),
+                "material": kinds.index(kind)}
+        if kind == "water":
+            prim["targets"] = [{"POSITION": acc(d, 5126, "VEC3", 34962, minmax=True)} for d in wave_targets(pos)]
+            water_prims.append(prim)
+        else:
+            if rig:
+                jnt = np.zeros((n, 4), np.uint8); jnt[:, 0] = np.repeat(fj, 3)
+                wgt = np.zeros((n, 4), np.uint8); wgt[:, 0] = 255
+                prim["attributes"]["JOINTS_0"] = acc(jnt, 5121, "VEC4", 34962)
+                prim["attributes"]["WEIGHTS_0"] = acc(wgt, 5121, "VEC4", 34962, normalized=True)
+            solid_prims.append(prim)
         tris_total += len(mesh.f)
 
     images = [{"bufferView": add_view(palette.png(colorway)), "mimeType": "image/png", "name": "palette"}]
@@ -112,12 +147,32 @@ def write_glb(path, parts, name, extras, colorway="summer", rig=None):
             raise ValueError(k)
         materials.append(m)
 
-    nodes = [{"name": name, "mesh": 0, "extras": extras}]
-    skins, animations = None, None
+    meshes, nodes = [], [{"name": name, "extras": extras}]
+    water_node = None
+    if solid_prims:
+        meshes.append({"name": name, "primitives": solid_prims})
+        if rig:
+            nodes.append({"name": name + "_mesh", "mesh": 0, "skin": 0})
+            nodes[0].setdefault("children", []).append(1)
+        else:
+            nodes[0]["mesh"] = 0
+    if water_prims:
+        meshes.append({"name": name + "_water", "primitives": water_prims, "weights": [0.0, 1.0]})
+        water_node = len(nodes)
+        nodes.append({"name": "water", "mesh": len(meshes) - 1})
+        nodes[0].setdefault("children", []).append(water_node)
+
+    skins, animations = None, []
+    clips = dict(rig["clips"]) if rig else {}
+    water_clips = []
+    if water_node is not None:
+        wc = (rig or {}).get("water_clip", "ambient")
+        if wc not in clips:
+            clips[wc] = {"duration": WAVE_PERIOD, "tracks": {}}
+        water_clips = [wc]
     if rig:
         J = rig["joints"]
         heads = [np.array(j["head"], float) for j in J]
-        nodes = [{"name": name, "children": [1, 2], "extras": extras}, {"name": name + "_mesh", "mesh": 0, "skin": 0}]
         jbase = len(nodes)
         for i, j in enumerate(J):
             rel = heads[i] - (heads[j["parent"]] if j["parent"] >= 0 else 0)
@@ -127,39 +182,39 @@ def write_glb(path, parts, name, extras, colorway="summer", rig=None):
                 nd["children"] = kids
             nodes.append(nd)
         roots = [jbase + i for i, j in enumerate(J) if j["parent"] < 0]
-        nodes[0]["children"] = [1] + roots
+        nodes[0].setdefault("children", []).extend(roots)
         ibm = np.zeros((len(J), 4, 4), np.float32)
         for i, h in enumerate(heads):
             m4 = np.eye(4, dtype=np.float32); m4[:3, 3] = -h
             ibm[i] = m4.T                                     # column-major
-        accessors.append({"bufferView": add_view(ibm.tobytes()), "componentType": 5126, "count": len(J), "type": "MAT4"})
-        skins = [{"joints": [jbase + i for i in range(len(J))], "inverseBindMatrices": len(accessors) - 1,
+        skins = [{"joints": [jbase + i for i in range(len(J))], "inverseBindMatrices": acc(ibm, 5126, "MAT4"),
                   "skeleton": roots[0]}]
         index = {j["name"]: i for i, j in enumerate(J)}
-        animations = []
-        for cname, clip in rig["clips"].items():
-            samplers, channels = [], []
-            for jname, tr in clip["tracks"].items():
-                ji = index[jname]
-                for path_, keys in tr.items():
-                    if not keys:
-                        continue
-                    ts = np.array([k[0] for k in keys], np.float32)
-                    if path_ == "rotation":
-                        vals = np.array([k[1] for k in keys], np.float32)
-                        typ = "VEC4"
-                    elif path_ == "scale":
-                        vals = np.array([k[1] for k in keys], np.float32)
-                        typ = "VEC3"
-                    else:
-                        rest = heads[ji] - (heads[J[ji]["parent"]] if J[ji]["parent"] >= 0 else 0)
-                        vals = (np.array([k[1] for k in keys], np.float32) + rest).astype(np.float32)
-                        typ = "VEC3"
-                    accessors.append({"bufferView": add_view(ts.tobytes()), "componentType": 5126, "count": len(ts),
-                                      "type": "SCALAR", "min": [float(ts.min())], "max": [float(ts.max())]})
-                    accessors.append({"bufferView": add_view(vals.tobytes()), "componentType": 5126, "count": len(ts), "type": typ})
-                    samplers.append({"input": len(accessors) - 2, "output": len(accessors) - 1, "interpolation": "LINEAR"})
-                    channels.append({"sampler": len(samplers) - 1, "target": {"node": jbase + ji, "path": path_}})
+    for cname, clip in clips.items():
+        samplers, channels = [], []
+        for jname, tr in clip["tracks"].items():
+            ji = index[jname]
+            for path_, keys in tr.items():
+                if not keys:
+                    continue
+                ts = np.array([k[0] for k in keys], np.float32)
+                vals = np.array([k[1] for k in keys], np.float32)
+                if path_ == "translation":
+                    rest = heads[ji] - (heads[J[ji]["parent"]] if J[ji]["parent"] >= 0 else 0)
+                    vals = (vals + rest).astype(np.float32)
+                a_in = acc(ts.reshape(-1), 5126, "SCALAR")
+                accessors[a_in]["min"] = [float(ts.min())]; accessors[a_in]["max"] = [float(ts.max())]
+                a_out = acc(vals, 5126, "VEC4" if path_ == "rotation" else "VEC3")
+                samplers.append({"input": a_in, "output": a_out, "interpolation": "LINEAR"})
+                channels.append({"sampler": len(samplers) - 1, "target": {"node": jbase + ji, "path": path_}})
+        if cname in water_clips:
+            ts, w = wave_weights(clip["duration"])
+            a_in = acc(ts, 5126, "SCALAR")
+            accessors[a_in]["min"] = [float(ts.min())]; accessors[a_in]["max"] = [float(ts.max())]
+            a_out = acc(w, 5126, "SCALAR")
+            samplers.append({"input": a_in, "output": a_out, "interpolation": "LINEAR"})
+            channels.append({"sampler": len(samplers) - 1, "target": {"node": water_node, "path": "weights"}})
+        if channels:
             animations.append({"name": cname, "samplers": samplers, "channels": channels})
 
     buf, off = b"", 0
@@ -171,7 +226,7 @@ def write_glb(path, parts, name, extras, colorway="summer", rig=None):
         "asset": {"version": "2.0", "generator": "lowpoly-kit"},
         "scene": 0, "scenes": [{"nodes": [0]}],
         "nodes": nodes,
-        "meshes": [{"name": name, "primitives": prims}],
+        "meshes": meshes,
         "materials": materials, "textures": textures, "images": images,
         "samplers": [{"magFilter": 9728, "minFilter": 9728, "wrapS": 33071, "wrapT": 33071}],
         "accessors": accessors, "bufferViews": views,
@@ -187,4 +242,4 @@ def write_glb(path, parts, name, extras, colorway="summer", rig=None):
         fh.write(struct.pack("<III", 0x46546C67, 2, total))
         fh.write(struct.pack("<II", len(js), 0x4E4F534A)); fh.write(js)
         fh.write(struct.pack("<II", len(buf), 0x004E4942)); fh.write(buf)
-    return tris_total
+    return tris_total, [a["name"] for a in animations], {c: round(clips[c]["duration"], 3) for c in clips if any(a["name"] == c for a in animations)}

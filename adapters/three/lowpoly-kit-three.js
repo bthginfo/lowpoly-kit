@@ -90,6 +90,8 @@ export async function loadKit(base = './', { fetchGlb } = {}) {
   }
 
   const mixers = new Set();
+  const ambient = new Set();
+  let glow = 1, wind = 1;
   const kit = {
     catalog,
     entry: id => byId.get(id),
@@ -98,12 +100,12 @@ export async function loadKit(base = './', { fetchGlb } = {}) {
 
     /** Clone of the asset as an Object3D. biome: palette for this instance; fringe: neighbor
      *  biome for transition tiles (material "palette_fringe"). */
-    async spawn(id, { shadows = true, biome = null, fringe = null } = {}) {
+    async spawn(id, { shadows = true, biome = null, fringe = null, animate = true } = {}) {
       const entry = byId.get(id);
       if (!entry) throw new Error(`lowpoly-kit: unknown asset '${id}'`);
       const g = await gltf(entry);
-      const root = entry.rig ? SkeletonUtils.clone(g.scene) : g.scene.clone(true);
-      if (entry.rig) { root.userData.clips = g.animations; }
+      const root = entry.rig?.joints?.length ? SkeletonUtils.clone(g.scene) : g.scene.clone(true);
+      if (g.animations.length) { root.userData.clips = g.animations; }
       const mats = new Set();
       root.traverse(o => {
         if (!o.isMesh) return;
@@ -118,21 +120,29 @@ export async function loadKit(base = './', { fetchGlb } = {}) {
       root.userData.kit = entry;
       root.userData.biome = biome;
       await paint(mats);
+      // ambient loops (wind, flames, water waves, sails) start on their own, at a random phase
+      const auto = entry.rig?.autoplay;
+      if (animate && auto) {
+        const a = kit.play(root, auto, { fade: 0 });
+        if (a) { a.time = Math.random() * a.getClip().duration; a.timeScale = wind; ambient.add(a); }
+      }
       return root;
     },
 
-    /** Play an animation clip of a rigged figure (idle, walk, run, work, wave, attack, sit, die,
-     *  eat, peck, fly ...). Cross-fades from the current clip. Call kit.update(dt) every frame. */
+    /** Play an animation clip (figures: idle, walk, run, attack, block, cast ...; props: ambient).
+     *  Cross-fades from the current clip. Clips in entry.rig.once play once and hold their last pose.
+     *  Call kit.update(dt) every frame. */
     play(obj, name, { fade = 0.2, speed = 1, once = false } = {}) {
       const clip = obj.userData.clips?.find(c => c.name === name);
       if (!clip) return null;
       if (!obj.userData.mixer) { obj.userData.mixer = new THREE.AnimationMixer(obj); mixers.add(obj.userData.mixer); }
       const action = obj.userData.mixer.clipAction(clip);
       action.reset(); action.timeScale = speed;
-      if (once || name === 'die') { action.setLoop(THREE.LoopOnce); action.clampWhenFinished = true; }
+      if (once || obj.userData.kit?.rig?.once?.includes(name)) { action.setLoop(THREE.LoopOnce, 1); action.clampWhenFinished = true; }
+      else action.setLoop(THREE.LoopRepeat, Infinity);
       const prev = obj.userData.action;
       action.play();
-      if (prev && prev !== action) prev.crossFadeTo(action, fade, false);
+      if (prev && prev !== action) { if (fade > 0) prev.crossFadeTo(action, fade, false); else prev.stop(); }
       obj.userData.action = action;
       return action;
     },
@@ -185,6 +195,19 @@ export async function loadKit(base = './', { fetchGlb } = {}) {
       if (!catalog.palette.colorways[name]) throw new Error(`lowpoly-kit: unknown colorway '${name}'`);
       colorway = name;
       await paint(managed.keys());
+      kit.setGlow(glow);
+    },
+
+    /** Brightness of everything that glows (fire, lamps, lava, magic): 1 = day, ~2.5 = night. */
+    setGlow(k) {
+      glow = k;
+      for (const [m, { liquid }] of managed) if (m.emissiveMap && !liquid) { m.emissiveIntensity = k; }
+    },
+
+    /** Speed of the ambient loops (wind in plants, flames, waves, sails): 1 = calm, 2-3 = storm. */
+    setWind(k) {
+      wind = k;
+      for (const a of ambient) a.timeScale = k;
     },
   };
   return kit;
