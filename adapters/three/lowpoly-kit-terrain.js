@@ -10,8 +10,12 @@ const OPP = { N: 'S', S: 'N', E: 'W', W: 'E' };
 const NB8 = [[0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1]];
 const RAMP_ROT = { N: 0, W: 1, S: 2, E: 3 };
 
+// A map may continue with a line '---' and a building layer (see parseBuildings).
+const terrainPart = text => text.split('\n---')[0];
+const buildingPart = text => text.split('\n---')[1] ?? '';
+
 export function parseTerrain(text) {
-  return text.trim().split('\n').filter(l => l.trim())
+  return terrainPart(text).trim().split('\n').filter(l => l.trim())
     .map(l => l.trim().split(/\s+/).map(c => [Number(c[0]), c[1], c[2] || 'm']));
 }
 
@@ -98,6 +102,63 @@ export function resolveTerrain(grid, catalog) {
       else { p.id = 'ground_' + 'abc'[(i * 7 + j * 13) % 3]; p.rot = 0; }
     }
     out.push(p);
+  }
+  return out;
+}
+
+
+// ---------------------------------------------------------------- buildings ---
+// Building layer: '.' none, else storeys digit + style letter + optional door sides: 2t 1sS 3wNE
+const EDGE_ROT = { N: 0, W: 1, S: 2, E: 3 };
+
+export function parseBuildings(text) {
+  const t = buildingPart(text).trim();
+  if (!t) return null;
+  return t.split('\n').filter(l => l.trim())
+    .map(l => l.trim().split(/\s+/).map(c => c === '.' ? null : [Number(c[0]), c[1], c.slice(2)]));
+}
+
+export function resolveBuildings(bgrid, tgrid, catalog) {
+  if (!bgrid) return [];
+  const styles = Object.fromEntries(Object.entries(catalog.styles).map(([k, v]) => [v.letter, k]));
+  const SH = catalog.building.conventions.storey_height, TS = catalog.terrain.conventions.tile_size;
+  const LH = catalog.terrain.conventions.level_height, roofTable = catalog.building.roof.table;
+  const roofY = catalog.building.conventions.roof.y_offset;
+  const H = bgrid.length, W = bgrid[0].length;
+  const storeys = (i, j) => (i >= 0 && i < W && j >= 0 && j < H && bgrid[j][i]) ? bgrid[j][i][0] : 0;
+  const base = (i, j) => tgrid ? tgrid[j][i][0] * LH : 0;
+  const out = [], pillars = new Map();
+  for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
+    const b = bgrid[j][i];
+    if (!b) continue;
+    const [n, st, doors] = b, style = styles[st], y0 = base(i, j), cx = i * TS, cz = j * TS;
+    for (let k = 0; k < n; k++) {
+      out.push({ id: k === 0 ? 'bld_floor_ground' : 'bld_floor_upper', pos: [cx, y0 + k * SH, cz], rot: 0, style, cell: [i, j] });
+      ORDER.forEach((d, si) => {
+        const [dx, dz] = DIRS[d];
+        if (storeys(i + dx, j + dz) > k) return;
+        const kind = (k === 0 && doors.includes(d)) ? 'door' : ((i * 3 + j * 5 + si + k) % 3 === 0 ? 'plain' : 'window');
+        out.push({ id: `bld_wall_${kind}_${k === 0 ? 'ground' : 'upper'}`, pos: [cx + dx * TS / 2, y0 + k * SH, cz + dz * TS / 2],
+                   rot: EDGE_ROT[d], style, cell: [i, j] });
+        const [tx, tz] = [-dz, dx];
+        for (const sgn of [-1, 1]) {
+          const key = `${2 * i + dx + sgn * tx},${2 * j + dz + sgn * tz},${k}`;
+          if (!pillars.has(key)) pillars.set(key, [style, y0]);
+        }
+      });
+    }
+    let m = 0;
+    NB8.forEach(([dx, dz], bit) => { if (storeys(i + dx, j + dz) >= n) m |= 1 << bit; });
+    const [rid, rr] = roofTable[m];
+    out.push({ id: rid, pos: [cx, y0 + n * SH + roofY, cz], rot: rr, style, cell: [i, j] });
+  }
+  const keys = [...pillars.keys()].map(k => k.split(',').map(Number))
+    .sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
+  for (const [vx, vz, k] of keys) {
+    const [style, y0] = pillars.get(`${vx},${vz},${k}`);
+    const top = pillars.has(`${vx},${vz},${k + 1}`) ? '' : '_top';
+    out.push({ id: (k === 0 ? 'bld_pillar_ground' : 'bld_pillar_upper') + top, pos: [vx * TS / 2, y0 + k * SH, vz * TS / 2],
+               rot: 0, style, cell: [Math.floor(vx / 2), Math.floor(vz / 2)] });
   }
   return out;
 }

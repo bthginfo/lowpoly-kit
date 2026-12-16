@@ -16,8 +16,15 @@ NB8 = [(0, -1), (1, -1), (1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1)]
 RAMP_ROT = {"N": 0, "W": 1, "S": 2, "E": 3}     # canonical high side N, rotated
 
 
+def split_layers(text):
+    """Map text = terrain block, optionally followed by a line '---' and a building block."""
+    parts = text.split("\n---")
+    return parts[0], (parts[1] if len(parts) > 1 else "")
+
+
 def parse(text):
     """Cell = level digit + kind + optional biome letter (default meadow), e.g. 0.  1=f  0~o"""
+    text = split_layers(text)[0]
     rows = [ln.split() for ln in text.strip().splitlines() if ln.strip()]
     return [[(int(c[0]), c[1], c[2] if len(c) > 2 else "m") for c in row] for row in rows]
 
@@ -218,3 +225,104 @@ def random_map(rng, W=12, H=10):
                 if ups:
                     g[j][i] = f"{L}{'/' if g[j][i][1] == '=' else '^'}"
     return [[(int(c[0]), c[1], bio[j][i]) for i, c in enumerate(row)] for j, row in enumerate(g)]
+
+
+
+# ------------------------------------------------------------------ buildings
+EDGE_ROT = {"N": 0, "W": 1, "S": 2, "E": 3}
+
+
+def parse_buildings(text):
+    """Building layer: '.' = none, else storeys digit + style letter + optional door sides,
+    e.g. 2t  1sS  3wNE."""
+    text = split_layers(text)[1]
+    rows = [ln.split() for ln in text.strip().splitlines() if ln.strip()]
+    if not rows:
+        return None
+    out = []
+    for row in rows:
+        r = []
+        for c in row:
+            r.append(None if c == "." else (int(c[0]), c[1], c[2:]))
+        out.append(r)
+    return out
+
+
+def resolve_buildings(bgrid, tgrid, catalog):
+    """-> placements {id, pos:(x,y,z), rot, style, cell}."""
+    if not bgrid:
+        return []
+    styles = {v["letter"]: k for k, v in catalog["styles"].items()}
+    conv = catalog["building"]["conventions"]
+    SH, TS = conv["storey_height"], catalog["terrain"]["conventions"]["tile_size"]
+    LH = catalog["terrain"]["conventions"]["level_height"]
+    roof_table = catalog["building"]["roof"]["table"]
+    roof_y = conv["roof"]["y_offset"]
+    H, W = len(bgrid), len(bgrid[0])
+
+    def storeys(i, j):
+        if 0 <= i < W and 0 <= j < H and bgrid[j][i]:
+            return bgrid[j][i][0]
+        return 0
+
+    def base(i, j):
+        return tgrid[j][i][0] * LH if tgrid else 0.0
+
+    out, pillars = [], {}
+    for j in range(H):
+        for i in range(W):
+            b = bgrid[j][i]
+            if not b:
+                continue
+            n, st, doors = b
+            style = styles[st]
+            y0 = base(i, j)
+            cx, cz = i * TS, j * TS
+            for k in range(n):
+                out.append({"id": "bld_floor_ground" if k == 0 else "bld_floor_upper",
+                            "pos": (cx, y0 + k * SH, cz), "rot": 0, "style": style, "cell": (i, j)})
+                for si, d in enumerate(ORDER):
+                    dx, dz = DIRS[d]
+                    if storeys(i + dx, j + dz) > k:
+                        continue
+                    if k == 0 and d in doors:
+                        kind = "door"
+                    else:
+                        kind = "plain" if (i * 3 + j * 5 + si + k) % 3 == 0 else "window"
+                    out.append({"id": f"bld_wall_{kind}_{'ground' if k == 0 else 'upper'}",
+                                "pos": (cx + dx * TS / 2, y0 + k * SH, cz + dz * TS / 2), "rot": EDGE_ROT[d],
+                                "style": style, "cell": (i, j)})
+                    # endpoints of this wall get pillars
+                    tx, tz = -dz, dx
+                    for sgn in (-1, 1):
+                        vx = 2 * i + dx + sgn * tx       # vertex in half-cell units
+                        vz = 2 * j + dz + sgn * tz
+                        pillars.setdefault((vx, vz, k), (style, y0))
+            m = 0
+            for bit, (dx, dz) in enumerate(NB8):
+                if storeys(i + dx, j + dz) >= n:
+                    m |= 1 << bit
+            rid, rr = roof_table[str(m)]
+            out.append({"id": rid, "pos": (cx, y0 + n * SH + roof_y, cz), "rot": rr, "style": style, "cell": (i, j)})
+    for (vx, vz, k), (style, y0) in sorted(pillars.items()):
+        top = "" if (vx, vz, k + 1) in pillars else "_top"
+        out.append({"id": ("bld_pillar_ground" if k == 0 else "bld_pillar_upper") + top,
+                    "pos": (vx * TS / 2, y0 + k * SH, vz * TS / 2), "rot": 0, "style": style,
+                    "cell": (vx // 2, vz // 2)})
+    return out
+
+
+def random_buildings(rng, grid):
+    """Random building layer text on ground cells (for cross-checks)."""
+    H, W = len(grid), len(grid[0])
+    b = [["."] * W for _ in range(H)]
+    for _ in range(rng.randint(1, 4)):
+        cx, cy = rng.randrange(W), rng.randrange(H)
+        n, st = rng.randint(1, 3), rng.choice("tsawl")
+        for _ in range(rng.randint(1, 6)):
+            if grid[cy][cx][1] == ".":
+                doors = "".join(d for d in "NESW" if rng.random() < 0.2)
+                b[cy][cx] = f"{max(1, n - rng.randint(0, 1))}{st}{doors}"
+            d = DIRS[rng.choice(ORDER)]
+            cx, cy = max(0, min(W - 1, cx + d[0])), max(0, min(H - 1, cy + d[1]))
+    return "\n".join(" ".join(r) for r in b)

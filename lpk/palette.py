@@ -21,10 +21,12 @@ NAMES = ["bark", "wood_light", "wood", "leaf_dark", "leaf", "leaf_light", "stone
          "ground", "ground_dark", "dirt", "dirt_dark", "sand", "sand_wet", "lakebed", "soil",
          "soil_dark", "water", "flower_yellow", "flower_white", "flower_purple", "reed", "cliff_moss",
          # 31+: biome props
-         "cactus", "cactus_dark", "coral", "coral_light", "kelp", "lava", "ice", "ice_dark"]
+         "cactus", "cactus_dark", "coral", "coral_light", "kelp", "lava", "ice", "ice_dark",
+         # 39+: buildings
+         "wall", "wall_dark", "trim", "trim_dark", "roof", "roof_dark", "glass", "door", "plinth", "lamp"]
 C = type("C", (), {n.upper(): i for i, n in enumerate(NAMES)})
 
-EMISSIVE = {C.FIRE, C.FIRE_CORE, C.LAVA}
+EMISSIVE = {C.FIRE, C.FIRE_CORE, C.LAVA, C.LAMP}
 
 COLORWAYS = {
     "summer": {
@@ -38,6 +40,9 @@ COLORWAYS = {
         "flower_white": "#f5f1e6", "flower_purple": "#9b6fc6", "reed": "#9aa857", "cliff_moss": "#6f8f4e",
         "cactus": "#5f9a4a", "cactus_dark": "#4a7f3c", "coral": "#ff7f6b", "coral_light": "#ffb08f",
         "kelp": "#4f7a35", "lava": "#ff5a14", "ice": "#cfeaf5", "ice_dark": "#9fcde0",
+        "wall": "#efe2c4", "wall_dark": "#dccca8", "trim": "#5e3f2b", "trim_dark": "#47301f",
+        "roof": "#b5543a", "roof_dark": "#94412d", "glass": "#3f5f7a", "door": "#7a4f30",
+        "plinth": "#8f8a80", "lamp": "#ffcf6a",
     },
     "autumn": {
         "leaf_dark": "#2f5240", "leaf": "#d0702a", "leaf_light": "#e8b23a", "grass": "#9a9a4a",
@@ -50,8 +55,26 @@ COLORWAYS = {
         "ground": "#eef3f7", "ground_dark": "#dde6ee", "dirt": "#c9c3b8", "dirt_dark": "#b3aa9c",
         "sand": "#e9eef2", "sand_wet": "#b9b6a6", "water": "#5f95b0", "reed": "#b8ad86",
         "cliff_moss": "#dfe8ee", "flower_yellow": "#e9eef2", "flower_white": "#f4f7fb",
-        "flower_purple": "#e9eef2",
+        "flower_purple": "#e9eef2", "roof": "#eef2f6", "roof_dark": "#d6dee6",
     },
+}
+
+# Building styles: palette sets for building pieces (same idea as biomes, own namespace).
+STYLES = {
+    "timber": {"letter": "t", "name": "Fachwerk", "colors": {}},
+    "stone": {"letter": "s", "name": "Stein", "colors": {
+        "wall": "#a9a69e", "wall_dark": "#8f8c85", "trim": "#6f6c66", "trim_dark": "#55534e",
+        "roof": "#5f6b78", "roof_dark": "#4d5763", "door": "#5a3e2a", "plinth": "#76736c"}},
+    "adobe": {"letter": "a", "name": "Lehm", "colors": {
+        "wall": "#d9a66f", "wall_dark": "#c4915c", "trim": "#9a6b3f", "trim_dark": "#7f5632",
+        "roof": "#c9774a", "roof_dark": "#a96039", "door": "#5f9aa8", "plinth": "#b3804f",
+        "glass": "#2f4f5f"}},
+    "white": {"letter": "w", "name": "Mediterran", "colors": {
+        "wall": "#f4f1ea", "wall_dark": "#e2ddd2", "trim": "#3f78b5", "trim_dark": "#2f5f94",
+        "roof": "#c96a42", "roof_dark": "#a9553a", "door": "#3f78b5", "plinth": "#d9d3c6"}},
+    "log": {"letter": "l", "name": "Holzhütte", "colors": {
+        "wall": "#9a6b3f", "wall_dark": "#7f5632", "trim": "#5b3d2b", "trim_dark": "#47301f",
+        "roof": "#4f5f4a", "roof_dark": "#3f4d3b", "door": "#5b3d2b", "plinth": "#7a756c"}},
 }
 
 # Liquid material per biome (the "water" material of water tiles).
@@ -156,6 +179,12 @@ BIOME_BY_LETTER = {b["letter"]: k for k, b in BIOMES.items()}
 
 def colors(colorway="summer", biome=None):
     base = dict(COLORWAYS["summer"])
+    if biome in STYLES:
+        base.update(COLORWAYS[colorway])
+        base.update(STYLES[biome]["colors"])
+        if colorway == "winter":        # snow lies on every roof
+            base.update({k: COLORWAYS["winter"][k] for k in ("roof", "roof_dark")})
+        return base
     b = BIOMES.get(biome) if biome else None
     if b is None or b["seasonal"]:
         base.update(COLORWAYS[colorway])
@@ -168,7 +197,7 @@ def colors(colorway="summer", biome=None):
 
 def emissive_slots(biome=None):
     slots = set(EMISSIVE)
-    if biome:
+    if biome in BIOMES:
         slots |= {NAMES.index(n) for n in BIOMES[biome].get("emissive_slots", [])}
     return slots
 

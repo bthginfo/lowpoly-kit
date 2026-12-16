@@ -97,6 +97,50 @@ verschneite Kiefer, Koralle, Seetang. Alle vorhandenen Modelle passen sich dem B
 Im Kartenformat folgt das Biom als dritter Buchstabe: `0.d` Wüstenboden, `1=f` Waldweg auf
 Ebene 1, `0~v` Lava, `0~o` Meer. Ohne Buchstabe gilt Wiese.
 
+## Gebäude-Kit
+
+Gebäude stehen auf demselben 2-m-Raster wie das Gelände und werden genauso per Tabelle
+aufgelöst.
+
+| Regel | Wert |
+|---|---|
+| Geschoss | 3 m = 3 Geländeebenen (Obergeschoss-Tür passt auf ein 3-m-Plateau) |
+| Wände | auf den Zellkanten, 0,2 m dick, 1,7 m lang; Außenseite = −Z, Rotation N 0 · W 1 · S 2 · E 3 |
+| Pfosten | auf den Zellecken, 0,3 × 0,3 m; `_top`-Variante unter dem Dach |
+| Böden | füllen die Zelle (EG mit Dielen, OG mit Deckenbalken) |
+| Dach | auf der obersten Etage + 0,14 m, Neigung 0,85 (≈ 40°), Überstand 0,35 m |
+
+**Teile:** Wand geschlossen/Fenster/Tür (EG und OG), Pfosten, Böden, 70 Dachkacheln
+(`roof_###`), dazu Schornstein, Wandlaterne (leuchtet) und Blumenkasten.
+
+**Dächer** werden aus einem einzigen Höhenfeld geschnitten
+(`Neigung × min(Firsthöhe, Chebyshev-Abstand nach außen)`). Dadurch entstehen für jede
+Grundform echte Walmdächer mit Graten, Kehlen und Firsten (L, T, U, Innenhof, diagonal
+verbundene Häuser). Dachüberstände werden an Innenecken auf Gehrung geschnitten. Der Test
+prüft auf Zufallsgebäuden, dass jede Dachfläche genau einmal bedeckt ist und überall exakt
+die Feldhöhe hat.
+
+**Baustile** sind Palettensätze wie die Biome: Fachwerk `t`, Stein `s`, Lehm `a`,
+Mediterran `w`, Holzhütte `l` (`catalog.json → styles`). Im Winter liegt auf jedem Dach Schnee.
+
+**Kartenformat:** Nach dem Gelände folgt eine Zeile `---` und die Gebäudeebene in denselben
+Maßen: `.` = nichts, sonst Geschosszahl + Stil + optionale Türseiten.
+
+```
+0. 0. 0. 0.
+0. 0. 0= 0.
+---
+. 2tS 1t .        2 Geschosse Fachwerk mit Tür nach Süden, daneben 1 Geschoss
+. 2t  .  .
+```
+
+Wände entstehen überall, wo ein Nachbar weniger Geschosse hat. Türen stehen nur im EG,
+Fenster und geschlossene Wände wechseln sich nach festem Muster ab. Unterschiedlich hohe
+Teile eines Hauses sind erlaubt: Das niedrigere Dach läuft gegen die höhere Wand.
+
+Auflöser: Python `resolve_buildings`, JavaScript `resolveBuildings` (in
+`buildTerrain` eingebaut), Rust `resolve_buildings` (in `terrain_bundles` eingebaut).
+
 ## Konventionen
 
 - Y-up, 1 Einheit = 1 m, Ursprung = Mitte der Grundfläche (steht auf y = 0)
@@ -150,8 +194,8 @@ cargo run --example render_preview -- ../../dist out.png autumn  # Vorschaubild 
 
 Gelände in Bevy: `catalog.terrain_bundles(map_text)` liefert `(KitAsset, Transform)` für
 jede Kachel und jedes Deko-Teil; in three.js `await kit.buildTerrain(map_text)`.
-Biom pro Objekt: Bevy `KitAsset::new("rock_large").biome("desert")`, three.js
-`kit.spawn('rock_large', { biome: 'desert' })`.
+Biom oder Baustil pro Objekt: Bevy `KitAsset::new("rock_large").biome("desert")`, three.js
+`kit.spawn('rock_large', { biome: 'desert' })`, Gebäudeteile genauso mit `'stone'`, `'timber'` usw.
 
 **Godot / Unity / Blender:** GLB direkt importieren. Für Colorways die Albedo-Textur des
 Materials gegen `palettes/<name>.png` tauschen.
@@ -160,8 +204,8 @@ Materials gegen `palettes/<name>.png` tauschen.
 
 - Build ist reproduzierbar (zweiter Build byte-identisch)
 - alle GLBs fehler- und warnungsfrei im Khronos-`gltf-validator` (`npm run validate`)
-- Gelände-Nähte und Biom-Übergänge auf 60 zufälligen Karten + Demo-Welt (`tools/check_seams.py`)
-- Autotiling identisch in Python, JavaScript und Rust (`tools/check_autotile.py`)
+- Gelände-Nähte und Biom-Übergänge auf 60 zufälligen Karten + Demo-Welt, Dachabdeckung und -höhe auf zufälligen Gebäuden (`tools/check_seams.py`)
+- Gelände- und Gebäude-Auflösung identisch in Python, JavaScript und Rust (`tools/check_autotile.py`)
 - Bevy lädt alle Modelle headless, Collider stimmen, Colorway-Tausch greift
 
 Release: Tag `v0.1.0` pushen → CI hängt `lowpoly-kit-v0.1.0.zip` + `catalog.json` an ein

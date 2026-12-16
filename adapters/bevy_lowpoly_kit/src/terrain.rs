@@ -82,8 +82,13 @@ fn ramp_rot(d: char) -> u8 {
 
 pub type Cell = (u8, char, char);
 
+/// Terrain block of a map (everything before a line `---`).
+fn terrain_part(text: &str) -> &str {
+    text.split("\n---").next().unwrap_or("")
+}
+
 pub fn parse_map(text: &str) -> Vec<Vec<Cell>> {
-    text.lines()
+    terrain_part(text).lines()
         .filter(|l| !l.trim().is_empty())
         .map(|l| {
             l.split_whitespace()
@@ -222,6 +227,136 @@ pub fn resolve(grid: &[Vec<Cell>], info: &TerrainInfo, biomes: &HashMap<String, 
             };
             out.push(TilePlacement { cell: (i as usize, j as usize), level: l, id, rot, biome, fringe: fringe_biome, prop });
         }
+    }
+    out
+}
+
+
+// ---------------------------------------------------------------- buildings ---
+
+/// Building layer cell: storeys, style letter, door sides.
+pub type BuildingCell = Option<(u8, char, String)>;
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct BuildingInfo {
+    pub conventions: BuildingConventions,
+    pub roof: AutotileSet,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct BuildingConventions {
+    pub storey_height: f32,
+    pub roof: RoofInfo,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct RoofInfo {
+    pub y_offset: f32,
+}
+
+/// A building style: palette per season.
+#[derive(Debug, Clone, Deserialize)]
+pub struct StyleInfo {
+    pub letter: String,
+    pub name: String,
+    pub palettes: HashMap<String, String>,
+    pub emissive: HashMap<String, String>,
+}
+
+/// One building piece (wall, pillar, floor, roof) in world units.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PiecePlacement {
+    pub id: String,
+    pub pos: [f32; 3],
+    pub rot: u8,
+    pub style: String,
+}
+
+/// Building layer after a line `---`: `.` none, else storeys digit + style letter + door sides.
+pub fn parse_buildings(text: &str) -> Vec<Vec<BuildingCell>> {
+    let Some(part) = text.split("\n---").nth(1) else { return Vec::new() };
+    part.lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| {
+            l.split_whitespace()
+                .map(|c| {
+                    if c == "." { return None; }
+                    let mut ch = c.chars();
+                    let n = ch.next().unwrap().to_digit(10).unwrap() as u8;
+                    let st = ch.next().unwrap();
+                    Some((n, st, ch.collect()))
+                })
+                .collect()
+        })
+        .collect()
+}
+
+pub fn resolve_buildings(
+    bgrid: &[Vec<BuildingCell>],
+    tgrid: &[Vec<Cell>],
+    terrain: &TerrainInfo,
+    building: &BuildingInfo,
+    styles: &HashMap<String, StyleInfo>,
+) -> Vec<PiecePlacement> {
+    if bgrid.is_empty() { return Vec::new(); }
+    let by_letter: HashMap<char, &str> = styles.iter()
+        .map(|(k, v)| (v.letter.chars().next().unwrap(), k.as_str())).collect();
+    let sh = building.conventions.storey_height;
+    let ts = terrain.conventions.tile_size;
+    let lh = terrain.conventions.level_height;
+    let roof_y = building.conventions.roof.y_offset;
+    let h = bgrid.len() as i32;
+    let w = bgrid[0].len() as i32;
+    let storeys = |i: i32, j: i32| -> u8 {
+        if i >= 0 && i < w && j >= 0 && j < h {
+            bgrid[j as usize][i as usize].as_ref().map(|c| c.0).unwrap_or(0)
+        } else { 0 }
+    };
+    let base = |i: i32, j: i32| -> f32 {
+        tgrid.get(j as usize).and_then(|r| r.get(i as usize)).map(|c| c.0 as f32 * lh).unwrap_or(0.0)
+    };
+    let edge_rot = |d: char| -> u8 { match d { 'N' => 0, 'W' => 1, 'S' => 2, _ => 3 } };
+    let mut out = Vec::new();
+    let mut pillars: std::collections::BTreeMap<(i32, i32, u8), (String, f32)> = Default::default();
+    for j in 0..h {
+        for i in 0..w {
+            let Some((n, st, doors)) = &bgrid[j as usize][i as usize] else { continue };
+            let style = by_letter[st].to_string();
+            let y0 = base(i, j);
+            let (cx, cz) = (i as f32 * ts, j as f32 * ts);
+            for k in 0..*n {
+                let fid = if k == 0 { "bld_floor_ground" } else { "bld_floor_upper" };
+                out.push(PiecePlacement { id: fid.into(), pos: [cx, y0 + k as f32 * sh, cz], rot: 0, style: style.clone() });
+                for (si, &d) in ORDER.iter().enumerate() {
+                    let (dx, dz) = dir(d);
+                    if storeys(i + dx, j + dz) > k { continue; }
+                    let kind = if k == 0 && doors.contains(d) { "door" }
+                        else if (i * 3 + j * 5 + si as i32 + k as i32) % 3 == 0 { "plain" } else { "window" };
+                    let lvl = if k == 0 { "ground" } else { "upper" };
+                    out.push(PiecePlacement {
+                        id: format!("bld_wall_{kind}_{lvl}"),
+                        pos: [cx + dx as f32 * ts / 2.0, y0 + k as f32 * sh, cz + dz as f32 * ts / 2.0],
+                        rot: edge_rot(d), style: style.clone(),
+                    });
+                    let (tx, tz) = (-dz, dx);
+                    for sgn in [-1, 1] {
+                        let key = (2 * i + dx + sgn * tx, 2 * j + dz + sgn * tz, k);
+                        pillars.entry(key).or_insert((style.clone(), y0));
+                    }
+                }
+            }
+            let mut m = 0u8;
+            for (bit, (dx, dz)) in NB8.iter().enumerate() {
+                if storeys(i + dx, j + dz) >= *n { m |= 1 << bit; }
+            }
+            let (rid, rr) = building.roof.table[&m.to_string()].clone();
+            out.push(PiecePlacement { id: rid.unwrap(), pos: [cx, y0 + *n as f32 * sh + roof_y, cz], rot: rr, style: style.clone() });
+        }
+    }
+    for (&(vx, vz, k), (style, y0)) in pillars.iter() {
+        let top = if pillars.contains_key(&(vx, vz, k + 1)) { "" } else { "_top" };
+        let id = format!("{}{}", if k == 0 { "bld_pillar_ground" } else { "bld_pillar_upper" }, top);
+        out.push(PiecePlacement { id, pos: [vx as f32 * ts / 2.0, y0 + k as f32 * sh, vz as f32 * ts / 2.0], rot: 0, style: style.clone() });
     }
     out
 }

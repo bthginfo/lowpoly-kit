@@ -11,7 +11,8 @@ import sys
 import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
-from terrain_map import resolve, read_glb, rotate, random_map, DIRS, ORDER   # noqa: E402
+from terrain_map import (resolve, read_glb, rotate, random_map, random_buildings, parse_buildings,  # noqa: E402
+                         resolve_buildings, DIRS, ORDER)
 
 DIST = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "dist")
 MAPS = int(sys.argv[2]) if len(sys.argv) > 2 else 40
@@ -143,6 +144,73 @@ def check(grid):
     return errors, compared
 
 
+def cheb_to_cells(cells, x, z):
+    best = 1e9
+    for i, j in cells:
+        dx = max(2 * i - 1 - x, 0, x - 2 * i - 1); dz = max(2 * j - 1 - z, 0, z - 2 * j - 1)
+        best = min(best, max(dx, dz))
+    return best
+
+
+def check_roofs(rng, W=9, H=7):
+    """Roof tiles of each height cover the roof area exactly once, at exactly the height of the
+    global roof field (hips, valleys, miters included)."""
+    flat = [[(0, ".", "m")] * W for _ in range(H)]
+    btext = random_buildings(rng, flat)
+    bgrid = parse_buildings("x\n---\n" + btext)
+    if not bgrid:
+        return [], 0
+    conv = catalog["building"]["conventions"]
+    SH, OV, SL, CAP = conv["storey_height"], conv["roof"]["overhang"], conv["roof"]["slope"], None
+    ridge = conv["roof"]["ridge_height"]
+    ry = conv["roof"]["y_offset"]
+    pl = [p for p in resolve_buildings(bgrid, flat, catalog) if p["id"].startswith("roof_")]
+    st = {(i, j): bgrid[j][i][0] for j in range(H) for i in range(W) if bgrid[j][i]}
+    errors, n_checked = [], 0
+    for n in sorted(set(st.values())):
+        tiles = [p for p in pl if abs(p["pos"][1] - (n * SH + ry)) < 1e-6]
+        T = []
+        for p in tiles:
+            for mat, v in tile_prims(p["id"]):
+                v = rotate(v, p["rot"]) + p["pos"]
+                tri = v.reshape(-1, 3, 3)
+                nrm = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+                T.append(tri[nrm[:, 1] > 1e-9])
+        if not T:
+            continue
+        T = np.vstack(T)
+        cells_n = [c for c, v in st.items() if v == n]
+        cells_ge = [c for c, v in st.items() if v >= n]
+        taller = [c for c, v in st.items() if v > n]
+        lt = [(i, j) for j in range(-2, H + 2) for i in range(-2, W + 2) if st.get((i, j), 0) < n]
+        for _ in range(1500):
+            x, z = rng.uniform(-2, 2 * W), rng.uniform(-2, 2 * H)
+            dn = cheb_to_cells(cells_n, x, z)
+            if dn > OV + 0.02 or (taller and cheb_to_cells(taller, x, z) < 2.6):
+                continue
+            dge = cheb_to_cells(cells_ge, x, z)
+            if abs(dge - OV) < 1e-3:
+                continue
+            a, b, c = T[:, 0], T[:, 1], T[:, 2]
+            d1 = (x - b[:, 0]) * (a[:, 2] - b[:, 2]) - (a[:, 0] - b[:, 0]) * (z - b[:, 2])
+            d2 = (x - c[:, 0]) * (b[:, 2] - c[:, 2]) - (b[:, 0] - c[:, 0]) * (z - c[:, 2])
+            d3 = (x - a[:, 0]) * (c[:, 2] - a[:, 2]) - (c[:, 0] - a[:, 0]) * (z - a[:, 2])
+            hit = ~(((d1 < 0) | (d2 < 0) | (d3 < 0)) & ((d1 > 0) | (d2 > 0) | (d3 > 0)))
+            cnt = int(hit.sum())
+            n_checked += 1
+            want_cnt = 1 if dge < OV else 0
+            if cnt != want_cnt:
+                errors.append(("roof coverage", n, round(x, 3), round(z, 3), cnt, want_cnt)); continue
+            if cnt == 1:
+                tri = T[np.argmax(hit)]
+                A = np.array([[tri[0, 0], tri[1, 0], tri[2, 0]], [tri[0, 2], tri[1, 2], tri[2, 2]], [1, 1, 1]])
+                h = np.linalg.solve(A, [x, z, 1]) @ tri[:, 1]
+                field = min(ridge, SL * cheb_to_cells(lt, x, z)) if dge == 0 else -SL * dge
+                if abs(h - (n * SH + ry + field)) > 1e-4:
+                    errors.append(("roof height", n, round(x, 3), round(z, 3), round(h, 4), round(n * SH + ry + field, 4)))
+    return errors, n_checked
+
+
 def main():
     global catalog, files
     catalog = json.loads((DIST / "catalog.json").read_text())
@@ -157,6 +225,11 @@ def main():
         from terrain_map import parse
         e, c = check(parse(demo.read_text()))
         total += c; errs += e
+    roof_checked = 0
+    for _ in range(max(10, MAPS // 2)):
+        e, c = check_roofs(rng)
+        roof_checked += c; errs += e
+    print(f"{roof_checked} Dachpunkte geprüft")
     for e in errs[:15]:
         print("✗", e)
     print(f"{total} Kanten verglichen, {len(errs)} Fehler")

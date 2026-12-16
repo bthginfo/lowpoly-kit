@@ -13,4 +13,10 @@ fn main() {
         let fringe = t.fringe.map(|b| format!("\"{b}\"")).unwrap_or("null".into());
         println!("[[{},{}],\"{}\",{},\"{}\",{},{}]", t.cell.0, t.cell.1, t.id, t.rot, t.biome, fringe, prop);
     }
+    if let Some(b) = &catalog.building {
+        for p in bevy_lowpoly_kit::resolve_buildings(&bevy_lowpoly_kit::parse_buildings(&map), &parse_map(&map), info, b, &catalog.styles) {
+            let r = |v: f32| (v * 1000.0).round() / 1000.0;
+            println!("[\"B\",\"{}\",[{},{},{}],{},\"{}\"]", p.id, r(p.pos[0]), r(p.pos[1]), r(p.pos[2]), p.rot, p.style);
+        }
+    }
 }

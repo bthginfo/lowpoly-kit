@@ -18,7 +18,10 @@ use bevy::world_serialization::{WorldAssetRoot, WorldInstanceReady};
 use serde::Deserialize;
 
 pub mod terrain;
-pub use terrain::{parse_map, resolve, BiomeInfo, LiquidInfo, TerrainInfo, TilePlacement};
+pub use terrain::{
+    parse_buildings, parse_map, resolve, resolve_buildings, BiomeInfo, BuildingInfo, LiquidInfo, PiecePlacement,
+    StyleInfo, TerrainInfo, TilePlacement,
+};
 
 // ---------------------------------------------------------------- catalog ---
 
@@ -37,6 +40,12 @@ pub struct KitCatalog {
     /// Biome palettes and liquids.
     #[serde(default)]
     pub biomes: std::collections::HashMap<String, BiomeInfo>,
+    /// Building styles (palette sets for building pieces).
+    #[serde(default)]
+    pub styles: std::collections::HashMap<String, StyleInfo>,
+    /// Building rules and roof autotile table.
+    #[serde(default)]
+    pub building: Option<BuildingInfo>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -81,20 +90,43 @@ impl KitCatalog {
         self.assets.iter().find(|a| a.id == id)
     }
 
-    /// Autotiled terrain from map text: one `(KitAsset, Transform)` per tile and prop.
+    /// Palette set (biome or building style) and season -> (palette, emissive) paths.
+    pub fn palette_paths(&self, set: Option<&str>, colorway: &str) -> Option<(&str, &str)> {
+        match set {
+            None => Some((self.palette.colorways.get(colorway)?, self.palette.emissive.get(colorway)?)),
+            Some(s) => {
+                if let Some(b) = self.biomes.get(s) {
+                    Some((b.palettes.get(colorway)?, b.emissive.get(colorway)?))
+                } else {
+                    let st = self.styles.get(s)?;
+                    Some((st.palettes.get(colorway)?, st.emissive.get(colorway)?))
+                }
+            }
+        }
+    }
+
+    /// Autotiled terrain from map text: one `(KitAsset, Transform)` per tile, prop and, if the
+    /// map has a building layer after `---`, per building piece.
     /// Spawn them as children of one entity to move the whole map.
     pub fn terrain_bundles(&self, map: &str) -> Vec<(KitAsset, Transform)> {
         let info = self.terrain.as_ref().expect("catalog has no terrain kit");
         let (ts, lh) = (info.conventions.tile_size, info.conventions.level_height);
         let mut out = Vec::new();
+        let rot = |r: u8| Quat::from_rotation_y(r as f32 * std::f32::consts::FRAC_PI_2);
         for t in resolve(&parse_map(map), info, &self.biomes) {
             let pos = Vec3::new(t.cell.0 as f32 * ts, t.level as f32 * lh, t.cell.1 as f32 * ts);
-            let rot = |r: u8| Quat::from_rotation_y(r as f32 * std::f32::consts::FRAC_PI_2);
             let mut a = KitAsset::new(t.id.clone()).biome(t.biome.clone());
             a.fringe = t.fringe.clone();
             out.push((a, Transform::from_translation(pos).with_rotation(rot(t.rot))));
             if let Some((id, r)) = &t.prop {
                 out.push((KitAsset::new(id.clone()).biome(t.biome.clone()), Transform::from_translation(pos).with_rotation(rot(*r))));
+            }
+        }
+        if let Some(b) = &self.building {
+            let grid = parse_map(map);
+            for p in resolve_buildings(&parse_buildings(map), &grid, info, b, &self.styles) {
+                out.push((KitAsset::new(p.id).biome(p.style),
+                          Transform::from_translation(Vec3::from(p.pos)).with_rotation(rot(p.rot))));
             }
         }
         out
@@ -311,14 +343,13 @@ fn apply_colorway(
     } else {
         for (handle, biome, role) in store.managed.iter() {
             let info = biome.as_ref().and_then(|b| catalog.biomes.get(b));
-            if biome.is_some() && info.is_none() {
-                warn!("lowpoly-kit: unknown biome '{}'", biome.as_ref().unwrap());
-            }
-            let (map, em) = match info {
-                Some(b) => (&b.palettes[cw], &b.emissive[cw]),
-                None => (&catalog.palette.colorways[cw], &catalog.palette.emissive[cw]),
+            let Some((map, em)) = catalog.palette_paths(biome.as_deref(), cw) else {
+                warn!("lowpoly-kit: unknown palette set '{}'", biome.as_deref().unwrap_or("-"));
+                continue;
             };
             let Some(mut mat) = materials.get_mut(handle.id()) else { continue };
+            let (map, em) = (map.to_string(), em.to_string());
+            let (map, em) = (&map, &em);
             mat.base_color_texture = Some(server.load(kit.path(map)));
             if mat.emissive_texture.is_some() {
                 mat.emissive_texture = Some(server.load(kit.path(em)));

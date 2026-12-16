@@ -10,8 +10,9 @@ from lpk import palette, gltf                     # noqa: E402
 from lpk.geo import Mesh                          # noqa: E402
 from lpk.recipe import REGISTRY                   # noqa: E402
 import recipes.nature, recipes.props, recipes.terrain, recipes.terrain_props, recipes.biome_props  # noqa: E402,F401
+import recipes.buildings, recipes.building_props  # noqa: E402,F401
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 OUT = pathlib.Path(__file__).parent / "dist"
 
 
@@ -21,7 +22,7 @@ def main():
     for cw in palette.COLORWAYS:
         (OUT / "palettes" / f"{cw}.png").write_bytes(palette.png(cw))
         (OUT / "palettes" / f"{cw}_emissive.png").write_bytes(palette.png(cw, emissive=True))
-        for b in palette.BIOMES:
+        for b in list(palette.BIOMES) + list(palette.STYLES):
             (OUT / "palettes" / f"{cw}_{b}.png").write_bytes(palette.png(cw, biome=b))
             (OUT / "palettes" / f"{cw}_{b}_emissive.png").write_bytes(palette.png(cw, emissive=True, biome=b))
 
@@ -64,6 +65,11 @@ def main():
                        "emissive": {cw: f"palettes/{cw}_{b}_emissive.png" for cw in palette.COLORWAYS}}
                    for b, v in palette.BIOMES.items()},
         "default_biome": "meadow",
+        "styles": {k: {"letter": v["letter"], "name": v["name"],
+                       "palettes": {cw: f"palettes/{cw}_{k}.png" for cw in palette.COLORWAYS},
+                       "emissive": {cw: f"palettes/{cw}_{k}_emissive.png" for cw in palette.COLORWAYS}}
+                   for k, v in palette.STYLES.items()},
+        "building": {"conventions": recipes.buildings.BUILDING, "roof": recipes.buildings.ROOF},
         "assets": items,
     }
     (OUT / "catalog.json").write_text(json.dumps(catalog, indent=2))

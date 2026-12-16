@@ -6,12 +6,13 @@
 //   scene.add(await kit.spawn('rock_large', { biome: 'desert' }));  // biome palette per instance
 //   await kit.setColorway('winter');                            // season, recolors everything
 //   kit.entry('pine_tall').collider                             // { shape: 'cylinder', radius, height }
-//   scene.add(await kit.buildTerrain(mapText));                 // autotiled terrain with biomes
+//   scene.add(await kit.buildTerrain(mapText));                 // autotiled terrain with biomes (+ buildings)
+//   kit.spawn('bld_wall_window_ground', { biome: 'stone' })      // building pieces take a style palette
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { parseTerrain, resolveTerrain } from './lowpoly-kit-terrain.js';
+import { parseTerrain, resolveTerrain, parseBuildings, resolveBuildings } from './lowpoly-kit-terrain.js';
 
-export { parseTerrain, resolveTerrain };
+export { parseTerrain, resolveTerrain, parseBuildings, resolveBuildings };
 
 const LIQUID_DEFAULT = { alpha: 0.72, roughness: 0.15, emissive: 0 };
 
@@ -40,7 +41,7 @@ export async function loadKit(base = './', { fetchGlb } = {}) {
     return texCache.get(url);
   };
   const paletteUrls = biome => {
-    const b = biome && catalog.biomes?.[biome];
+    const b = biome && (catalog.biomes?.[biome] ?? catalog.styles?.[biome]);
     if (biome && !b) console.warn(`lowpoly-kit: unknown biome '${biome}'`);
     return b ? [b.palettes[colorway], b.emissive[colorway]]
       : [catalog.palette.colorways[colorway], catalog.palette.emissive[colorway]];
@@ -112,9 +113,10 @@ export async function loadKit(base = './', { fetchGlb } = {}) {
       return root;
     },
 
-    /** Autotiled terrain from map text (see parseTerrain). Returns a Group. */
+    /** Autotiled terrain (+ buildings after a '---' line) from map text. Returns a Group. */
     async buildTerrain(map, { shadows = true } = {}) {
       const grid = typeof map === 'string' ? parseTerrain(map) : map;
+      const bgrid = typeof map === 'string' ? parseBuildings(map) : null;
       const group = new THREE.Group();
       const T = catalog.terrain.conventions;
       const tiles = resolveTerrain(grid, catalog);
@@ -129,6 +131,12 @@ export async function loadKit(base = './', { fetchGlb } = {}) {
           p.position.copy(o.position); p.rotation.y = t.prop.rot * Math.PI / 2;
           group.add(p);
         }
+      }));
+      await Promise.all(resolveBuildings(bgrid, grid, catalog).map(async p => {
+        const o = await kit.spawn(p.id, { shadows, biome: p.style });
+        o.position.set(...p.pos); o.rotation.y = p.rot * Math.PI / 2;
+        o.userData.piece = p;
+        group.add(o);
       }));
       return group;
     },

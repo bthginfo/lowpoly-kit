@@ -21,7 +21,16 @@ def write_glb(path, parts, name, extras, colorway="summer"):
     """parts: Mesh, or list of (Mesh, "palette" | "water"). Returns triangle count."""
     if not isinstance(parts, list):
         parts = [(parts, "palette")]
-    parts = [(m, k) for m, k in parts if len(m.f)]
+    clean = []
+    for m, k in parts:
+        if len(m.f):
+            t = m.v[m.f]
+            area = np.linalg.norm(np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]), axis=1)
+            keep = area > 1e-9
+            m = type(m)(m.v, m.f[keep], m.c[keep])
+        if len(m.f):
+            clean.append((m, k))
+    parts = clean
     kinds = []
     for _, k in parts:
         if k not in kinds:
