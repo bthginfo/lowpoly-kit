@@ -342,14 +342,14 @@ async function buildRoomWorld(url, decor, textIn = null, furnish = false) {
 
 const worlds = {};
 // entering a house of the town: room map from the building's footprint, furnished
-async function enterHouse(i, j) {
+async function enterHouse(i, j, level = 0) {
   const town = worlds.towns;
   const r = buildingInterior(town.userData.bgrid, i, j, catalog);
   if (!r) return;
   if (worlds.house) { scene.remove(worlds.house); }
   worlds.house = await buildRoomWorld(null, [], r.text, true);
   scene.add(worlds.house);
-  houseLevel = 0;
+  houseLevel = Math.min(level, worlds.house.userData.levels - 1);
   await setMode('house');
 }
 let houseLevel = 0;
@@ -452,7 +452,7 @@ async function setMode(m) {
     const w = mode === 'house' ? worlds.house : await getWorld(mode);
     if (mode !== m) return;
     w.visible = true; span = w.userData.size;
-    if (mode === 'house') { camera.position.set(span * 0.12, 3 * houseLevel + span * 1.05, span * 0.5); controls.target.set(0, 3 * houseLevel, 0); }
+    if (mode === 'house') { camera.position.set(span * 0.15, 3 * houseLevel + span * 1.3, span * 0.7); controls.target.set(0, 3 * houseLevel, 0); }
     else if (indoor) { camera.position.set(span * 0.15, span * 0.85, span * 0.6); controls.target.set(0, 0, span * 0.05); }
     else { camera.position.set(span * 0.45, span * 0.68, span * 0.9); controls.target.set(0, 0, span * 0.02); }
   } else {
@@ -517,7 +517,7 @@ for (const cw of Object.keys(catalog.palette.colorways)) {
   b.onclick = () => setColorway(cw); document.getElementById('colorways').append(b);
 }
 
-if (shot.has('enter')) { await getWorld('towns'); const [ei, ej] = shot.get('enter').split(',').map(Number); await enterHouse(ei, ej); if (shot.has('level')) { houseLevel = Number(shot.get('level')); showLevels(); } }
+if (shot.has('enter')) { await getWorld('towns'); const [ei, ej] = shot.get('enter').split(',').map(Number); await enterHouse(ei, ej, Number(shot.get('level') || 0)); }
 else await setMode(shot.get('mode') || 'terrain');
 await setColorway(shot.get('cw') || 'summer');
 document.getElementById('loading').remove();
