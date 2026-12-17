@@ -15,8 +15,8 @@ Abhängigkeiten: Python 3 mit numpy, Pillow, shapely, triangle, contourpy, scipy
 | Pfad | Inhalt |
 |---|---|
 | `lpk/geo.py` | Mesh-Toolkit: box, cylinder, lathe, extrude, icosphere, move/rot/scale/jitter/paint |
-| `lpk/palette.py` | 16-Farben-Palette (4×4) + Colorways (summer, autumn, winter) |
-| `lpk/gltf.py` | GLB-Writer: flat shading, Palette-Textur, Emissive-Maske, `extras` |
+| `lpk/palette.py` | Gemeinsame Palette (16×16 Felder, 66 Farben) + Colorways (summer, autumn, winter) |
+| `lpk/gltf.py` | GLB-Writer: flat shading (Hero-Teile weich), Palette-Textur, Emissive-Maske, `extras` |
 | `recipes/*.py` | Rezepte, je ein `@asset(...)` mit Varianten (Seed + Parameter) |
 | `lpk/walls.py`, `lpk/walls_world.py` | Wandteile aller Bauweisen |
 | `lpk/building.py` | Dächer (Profile, Flachdächer), Böden, Gauben |
