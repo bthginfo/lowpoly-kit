@@ -757,7 +757,7 @@ def yak(o, rng):
     S = R.part("soft", 1, 512); H = R.part("hard", 0, 256)
 
     # --- body: hidden core + capes over a front-heavy ellipsoid, lower and behind the head
-    c0 = np.array((0, 0.76, -0.06)); rx, ry, rz = 0.5, 0.4, 0.6
+    c0 = np.array((0, 0.68, -0.08)); rx, ry, rz = 0.5, 0.36, 0.6
 
     def surf(s, a):
         f = 1 + 0.14 * s
@@ -806,7 +806,7 @@ def yak(o, rng):
         tier(P, surf, s0, s1, A, off, 9, na, ["body"], tooth_a=0.55 if A > 2.4 else 0.42, tooth_s=0.16, droop=0.06)
 
     # --- mane over neck and shoulders, rising towards the head
-    mc = np.array((0, 0.88, 0.3)); mrx, mry, mrz = 0.42, 0.4, 0.32
+    mc = np.array((0, 0.84, 0.3)); mrx, mry, mrz = 0.42, 0.36, 0.32
 
     def msurf(s_, a_):
         r = math.sqrt(max(1 - s_ * s_, 0))
@@ -842,7 +842,7 @@ def yak(o, rng):
             FF.hull([r0 + (0, 0.06, wz), r0 + (0, 0.06, -0.07), r0 + (0, -0.06, wz), r0 + (-sx * 0.05, -0.02, 0.0),
                      r0 + (sx * out, -dn, 0.0), r0 + (sx * out * 0.55, -dn * 0.4, wz * 0.8)], fur, ["head"])
     # beard: a long white V of wedges, the middle one longest
-    mz = np.array((0, 0.63, 0.87))
+    mz = np.array((0, 0.63, 0.9))
     for x, tip_y, w_ in ((-0.16, 0.38, 0.085), (-0.085, 0.28, 0.09), (0.0, 0.17, 0.11), (0.085, 0.28, 0.09), (0.16, 0.38, 0.085)):
         top = mz + (x, -0.1, -0.03)
         tip = np.array((x * 1.1, tip_y, top[2] + 0.03))
@@ -850,17 +850,21 @@ def yak(o, rng):
                  tip, (top + tip) / 2 + (0, 0, 0.045)], fur, ["head"])
     # heavy brow ridge overhanging the eyes, sloping down to the nose
     for sx in (-1, 1):
-        ec = hc + (sx * 0.12, -0.03, 0.2)
+        ec = np.array((sx * 0.125, 0.81, 0.83))
         FF.hull([ec + (sx * 0.09, 0.085, -0.03), ec + (-sx * 0.075, 0.03, 0.035), ec + (sx * 0.095, 0.035, 0.05), ec + (-sx * 0.07, 0.0, 0.06),
                  ec + (sx * 0.085, 0.075, -0.08), ec + (-sx * 0.07, 0.03, -0.06)], fur, ["head"])
-        # slit eye in the shadow under it
-        u = _unit((1, -0.35 * sx, 0)); v = _unit(np.cross((sx * 0.4, 0, 1), u))
-        H.hull(slab(ec + (0, -0.012, 0.02), u, v, 0.034, 0.014, _unit((sx * 0.4, 0, 1)), 0.02, 6), C.HAIR_BLACK, ["head"])
+        # angry almond eye just above the muzzle, tucked under the brow
+        ep = np.array((sx * 0.125, 0.795, 0.845))
+        out = _unit((sx * 0.35, 0.05, 1))
+        u = _unit(np.array((sx * 1.0, 0.32, 0)) - out * (out @ np.array((sx * 1.0, 0.32, 0))))
+        v = _unit(np.cross(out, u))
+        H.hull(slab(ep, u, v, 0.05, 0.024, out, 0.024, 8), C.HAIR_BLACK, ["head"])
+        H.hull(slab(ep + u * 0.018 + v * 0.008 + out * 0.012, u, v, 0.009, 0.007, out, 0.006, 5), C.SNOW, ["head"])
 
     # --- muzzle: an angular trapezoid block, narrower on top, sunk nostrils with a rim above
     rings, cs = [], []
-    for dz, hw, up, dn, dy in ((-0.16, 0.17, 0.115, 0.1, 0.02), (-0.06, 0.205, 0.12, 0.12, 0.0), (0.03, 0.215, 0.118, 0.125, -0.005),
-                               (0.075, 0.2, 0.108, 0.115, -0.008), (0.095, 0.175, 0.095, 0.1, -0.008)):
+    for dz, hw, up, dn, dy in ((-0.2, 0.14, 0.1, 0.09, 0.02), (-0.08, 0.17, 0.105, 0.1, 0.0), (0.02, 0.178, 0.104, 0.105, -0.005),
+                               (0.065, 0.168, 0.096, 0.098, -0.008), (0.085, 0.148, 0.084, 0.086, -0.008)):
         c = mz + (0, dy, dz); ring = []
         for j in range(8):
             a = TAU * (j + 0.5) / 8
@@ -870,13 +874,14 @@ def yak(o, rng):
         rings.append(ring); cs.append(c)
     H.grid(np.array(rings), PERI, ["head"], centers=np.array(cs), cap0=True, cap1=False)
     H.hull(list(rings[-1]) + list(rings[-2]) + [cs[-1] + (0, 0, 0.004)], PERI, ["head"])
-    H.hull(_bevel_box(mz + (0, 0.12, -0.08), 0.085, 0.05, 0.07, 0.02) + [mz + (0, 0.19, -0.13)], PERI, ["head"])
+    H.hull(_bevel_box(mz + (0, 0.1, -0.12), 0.075, 0.05, 0.08, 0.02) + [mz + (0, 0.17, -0.17)], PERI, ["head"])
     for sx in (-1, 1):
-        nc = mz + (sx * 0.08, 0.005, 0.1)
-        ang = 0.4
+        # nostrils: dark slots sunk into the front, a lit lip of the muzzle overhanging each
+        nc = mz + (sx * 0.065, -0.012, 0.086)
+        ang = -0.2
         uu = (math.cos(ang) * sx, math.sin(ang), 0); vv = (-math.sin(ang) * sx, math.cos(ang), 0)
-        H.hull(slab(nc, uu, vv, 0.055, 0.026, (sx * 0.1, 0, 1), 0.012, 4), C.HAIR_BLACK, ["head"])
-        H.hull(slab(nc + np.array(vv) * 0.032 + (0, 0, 0.004), uu, vv, 0.06, 0.012, (sx * 0.1, 0.3, 1), 0.02, 4), PERI, ["head"])
+        H.hull(slab(nc, uu, vv, 0.034, 0.024, (sx * 0.08, 0, 1), 0.01, 8), C.HAIR_BLACK, ["head"])
+        H.hull(slab(nc + np.array(vv) * 0.026 + (0, 0, 0.006), uu, vv, 0.048, 0.01, (sx * 0.08, 0.4, 1), 0.016, 4), PERI, ["head"])
 
     # --- horns: thick, chunky crescents, tips turning in
     for sx in (-1, 1):
@@ -884,18 +889,20 @@ def yak(o, rng):
                (sx * 0.59, 1.15, 0.56), (sx * 0.51, 1.26, 0.56), (sx * 0.41, 1.31, 0.57)]
         G, Cc = chain_rings(pts, [(0, 0.135, 0.1), (1, 0.13, 0.098), (2, 0.12, 0.09), (3, 0.104, 0.08), (4, 0.083, 0.064), (5, 0.052, 0.042), (6, 0.008, 0.008)], 7, front=(0, 0, 1))
         H.grid(G, BLUE, ["head"], centers=Cc, cap0=True, cap1=True)
-        hp = np.array((sx * 0.33, 0.85, 0.62))
-        wrap = lathe([(0.138, -0.05), (0.145, 0.0), (0.138, 0.05)], 10, STRAP)
-        S.mesh(wrap.rot("z", 90).move(*hp), ["head"])
-        S.hull([hp + (dx, -0.1, dz) for dx in (-0.026, 0.026) for dz in (-0.052, 0.052)] +
-               [hp + (dx, -0.22, dz) for dx in (-0.026, 0.026) for dz in (-0.052, 0.052)], STRAP, ["head"])
-        ring = lathe([(0.06 + 0.022 * math.cos(t), 0.022 * math.sin(t)) for t in np.linspace(-math.pi, math.pi, 7)][::-1], 12, STRAP)
+        hp = np.array((sx * 0.42, 0.865, 0.61))
+        zf, zb = hp[2] + 0.11, hp[2] - 0.11
+        band = lambda pts: S.hull(pts, STRAP, ["head"])
+        for (y0, y1, z0, z1) in ((0.12, 0.145, zb, zf),            # over the top of the horn
+                                 (-0.27, 0.145, zf - 0.018, zf),    # down the front to the ring
+                                 (-0.02, 0.145, zb, zb + 0.018)):   # a short tail at the back
+            band([np.array((hp[0] + dx, hp[1] + y, z)) for dx in (-0.04, 0.04) for y in (y0, y1) for z in (z0, z1)])
+        ring = lathe([(0.06 + 0.02 * math.cos(t), 0.02 * math.sin(t)) for t in np.linspace(-math.pi, math.pi, 7)][::-1], 12, STRAP)
         if ring.volume() < 0:
             ring.f = ring.f[:, ::-1]
-        S.mesh(ring.rot("z", 90).move(*(hp + (0, -0.265, 0))), ["head"])
+        S.mesh(ring.rot("z", 90).move(*(hp + (0, -0.3, 0.1))), ["head"])
         # big cowbell: truncated cone, rolled lip, dark mouth, deep key-pattern relief on the front
         k = 1.0
-        bt = hp + (sx * 0.02, -0.29, 0.05)
+        bt = hp + (0, -0.34, 0.1)
         prof = [(0.0, -0.3), (0.152, -0.31), (0.19, -0.33), (0.213, -0.335), (0.222, -0.318), (0.205, -0.3), (0.172, -0.18), (0.14, -0.04), (0.12, 0.0), (0.0, 0.0)]
         prof = [(r * k, y * k) for r, y in prof]
         bell = lathe(prof, 18, GOLD)
@@ -908,7 +915,7 @@ def yak(o, rng):
         a_ = math.atan2(0.8, sx * 0.6)
         rad = np.array((math.cos(a_), 0, math.sin(a_))); tan = np.array((-math.sin(a_), 0, math.cos(a_))); up_ = np.array((0, 1.0, 0))
 
-        def plate(u0, u1, v0, v1, d=0.022, col=GOLD2):
+        def plate(u0, u1, v0, v1, d=0.011, col=GOLD):
             ym = -0.16 * k + (v0 + v1) / 2
             r0 = (0.155 + 0.035 * ((0.16 * k - (v0 + v1) / 2 * 0) / (0.3 * k)) ) * k
             c = bt + rad * (float(np.interp(ym, [-0.3 * k, -0.04 * k], [0.205 * k, 0.14 * k])) - 0.006) + up_ * (-0.16 * k)
@@ -953,8 +960,8 @@ def yak(o, rng):
 
     # --- melt each fur group into one mass, thin it to big flat shards, then paint values
     legs_all = [f"leg_{sd}" for sd in QUAD_LEGS] + [f"leg_{sd}_lo" for sd in QUAD_LEGS]
-    groups = (("fur", 2600, ["body", "neck", "tail"] + [f"leg_{sd}" for sd in QUAD_LEGS], (MID, MID, DARK)),
-              ("facefur", 1500, ["head", "neck"], (WHITE, WHITE, MID)),
+    groups = (("fur", 1800, ["body", "neck", "tail"] + [f"leg_{sd}" for sd in QUAD_LEGS], (MID, MID, DARK)),
+              ("facefur", 1100, ["head", "neck"], (WHITE, WHITE, MID)),
               ("legfur", 700, legs_all, (MID, DARK, DARK)))
     for name, budget, bones, (top_c, side_c, low_c) in groups:
         out = fuse(R.parts[name].mesh_only(), voxel=0.012, tris=budget, planar=math.radians(7))

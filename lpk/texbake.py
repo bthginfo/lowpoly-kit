@@ -119,12 +119,16 @@ def bake(v, f, c, uv, size=512, colorway="summer"):
     # fur: cool/warm drift, faint strand grain
     drift = (n2 - 0.5)[:, None] * np.array((-0.04, -0.01, 0.03))
     col[is_fur] = np.clip(col[is_fur] + drift[is_fur], 0, 1)
+    # painted key light on fur: faces turned away from the upper-front-left go lavender blue
+    fnrm = np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0]); fnrm /= np.linalg.norm(fnrm, axis=1, keepdims=True) + 1e-12
+    L = np.array((-0.45, 0.75, 0.5)); L /= np.linalg.norm(L)
+    lit = np.clip(fnrm[tri] @ L, 0, 1)[:, None]
+    shade = np.array((0.8, 0.82, 0.97))
+    col[is_fur] = (col * (shade + (1 - shade) * lit ** 0.7))[is_fur]
     # gold: tarnished patches and darker grime low down, bright scuffs in spots
-    tarnish = np.clip((n2 - 0.6) * 2.2, 0, 0.7)[:, None]
+    tarnish = np.clip((n1 - 0.55) * 2.0, 0, 0.6)[:, None]
     gold_dark = col * np.array((0.8, 0.68, 0.52))
     col[is_gold] = (col * (1 - tarnish) + gold_dark * tarnish)[is_gold]
-    scuff = (n3 > 0.82)[:, None]
-    col[is_gold] = np.where(scuff[is_gold], np.clip(col[is_gold] * 1.18, 0, 1), col[is_gold])
     # horn / hoof / muzzle: lighter streaks along the surface
     streak = np.clip((vnoise(P * np.array((1, 4, 1)), 14.0, 4) - 0.6) * 2.5, 0, 1)[:, None]
     col[is_horn] = np.clip(col[is_horn] * (1 + 0.18 * streak[is_horn]), 0, 1)
