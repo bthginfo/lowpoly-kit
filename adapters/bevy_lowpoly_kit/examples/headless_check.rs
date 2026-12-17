@@ -60,7 +60,11 @@ fn run_check(
     let Some(catalog) = catalogs.get(&kit.catalog) else { return };
 
     if !check.spawned {
-        for (i, a) in catalog.assets.iter().enumerate() {
+        // LPK_CHECK_SHARD="i/n": check only every n-th asset (keeps memory low on small machines)
+        let (shard, shards) = std::env::var("LPK_CHECK_SHARD").ok()
+            .and_then(|s| { let (a, b) = s.split_once('/')?; Some((a.parse::<usize>().ok()?, b.parse::<usize>().ok()?)) })
+            .unwrap_or((0, 1));
+        for (i, a) in catalog.assets.iter().enumerate().filter(|(i, _)| i % shards == shard) {
             let (x, z) = ((i % 5) as f32 * 3.0, (i / 5) as f32 * 3.0);
             commands.spawn((KitAsset::new(a.id.clone()), Transform::from_xyz(x, 0.0, z)));
         }
@@ -116,7 +120,10 @@ fn run_check(
                 }
                 panic!("{} rigged figures without a playing clip, e.g. {:?}", missing.len(), &missing[..missing.len().min(5)]);
             }
-            let expected = catalog.assets.iter().filter(|a| a.rig.is_some()).count();
+            let (shard, shards) = std::env::var("LPK_CHECK_SHARD").ok()
+                .and_then(|s| { let (a, b) = s.split_once('/')?; Some((a.parse::<usize>().ok()?, b.parse::<usize>().ok()?)) })
+                .unwrap_or((0, 1));
+            let expected = catalog.assets.iter().enumerate().filter(|(i, a)| i % shards == shard && a.rig.is_some()).count();
             assert_eq!(animated, expected, "rigged figures");
             println!("HEADLESS CHECK PASSED: {total} assets, {} materials, {animated} animated assets", paths.len());
             exit.write(AppExit::Success);

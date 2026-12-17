@@ -13,7 +13,7 @@ import recipes.nature, recipes.props, recipes.terrain, recipes.terrain_props, re
 import recipes.buildings, recipes.building_props, recipes.landmarks, recipes.rooms, recipes.furniture  # noqa: E402,F401
 import recipes.characters, recipes.fx  # noqa: E402,F401
 
-VERSION = "0.16.1"
+VERSION = "0.17.0"
 OUT = pathlib.Path(__file__).parent / "dist"
 
 
@@ -87,7 +87,8 @@ def main():
                         "once": [c for c in clips if c in characters.ONCE]}
                 extra = {**extra, "rig": info}
                 extras["rig"] = info
-            tris, order, _ = gltf.write_glb(OUT / "models" / f"{vid}.glb", parts, vid, extras, rig=rig)
+            tris, order, _ = gltf.write_glb(OUT / "models" / f"{vid}.glb", parts, vid, extras, rig=rig,
+                                            finish=r["kit"] not in ("terrain", "fx"))
             if (rig or has_water) and order != extra["rig"]["clip_order"]:
                 raise RuntimeError(f"{vid}: clip order {order} != {extra['rig']['clip_order']}")
             items.append({

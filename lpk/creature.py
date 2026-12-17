@@ -27,9 +27,9 @@ class Rig:
         self.soft = {}
         self.tex = {}
 
-    def part(self, name, soft=0, tex=0):
+    def part(self, name, soft=0, tex=256):
         """soft: 0 flat facets, 1 smooth shading, 2 smooth + painted top-to-belly gradient.
-        tex: size of a painted texture of its own (lpk/texbake.py), 0 = shared palette."""
+        tex: size of a painted texture of its own (lpk/texbake.py), 0 = shared palette (default 256)."""
         if name not in self.parts:
             self.parts[name] = Part(self.skel)
             self.soft[name] = soft
@@ -183,6 +183,9 @@ def quadruped(o, rng):
         tails[f"leg_{sd}_lo"] = feet[sd]
     R = Rig(spec, tails)
     P = R.part("body")
+    shag = bool(o.get("shag"))
+    CP = R.part("coat", 2, 512) if shag else P
+    LC = R.part("legcoat", 2, 256) if shag else P
     BODY = ["body", "neck", "tail"]
 
     # --- torso
@@ -205,7 +208,7 @@ def quadruped(o, rng):
     P.grid(G, body_col, BODY, centers=Cc, cap0=True, cap1=True, window=L * 0.2)
     if o.get("shag"):
         scol, slen = o["shag"]
-        coat(P, G, Cc, rng, scol, slen, BODY, rows=range(1, len(G) - 1))
+        coat(CP, G, Cc, rng, scol, slen, BODY, rows=range(1, len(G) - 1))
     if o.get("wool"):
         Gw = G.copy()
         K_, N_ = G.shape[:2]
@@ -258,7 +261,7 @@ def quadruped(o, rng):
         legc = (lambda cen, n, low=low: np.where(cen[:, 1] < low[1], sock, col)) if sock != col else col
         P.grid(G, legc, ["body", b, bl], centers=Cc, cap0=True, cap1=True, window=lr * 1.5)
         if o.get("shag"):
-            coat(P, G, Cc, rng, o["shag"][0], o["shag"][1] * 0.7, ["body", b], rows=range(1, 5), back=(0, 0, 0))
+            coat(LC, G, Cc, rng, o["shag"][0], o["shag"][1] * 0.7, ["body", b], rows=range(1, 5), back=(0, 0, 0))
         if o.get("hoof"):
             hc = o["hoof"]
             ring = lambda r, y, dz, foot=foot: [foot + (r * math.cos(a), y, dz + r * math.sin(a) * 1.1) for a in np.arange(8) / 8 * TAU]
@@ -280,7 +283,7 @@ def quadruped(o, rng):
     shag = o.get("shag")
     if shag:
         scol, slen = shag
-        coat(P, G, Cc, rng, scol, slen * 0.8, ["neck", "head"], rows=range(1, len(G)), back=(0, 0, -0.3))
+        coat(CP, G, Cc, rng, scol, slen * 0.8, ["neck", "head"], rows=range(1, len(G)), back=(0, 0, -0.3))
     if o.get("mane"):
         steps = 8
         for k in range(steps):
@@ -487,6 +490,22 @@ def quadruped(o, rng):
             G, Cc = chain_rings([(sx * bw * 0.52, cy + bh * 0.35, L * 0.02), (sx * bw * 0.56, cy - bh * 0.3, L * 0.02)], [(0, 0.008, 0.004), (1, 0.008, 0.004)], 4)
             S.grid(G, C.TRIM_DARK, ["body"], centers=Cc)
             S.hull(slab((sx * bw * 0.57, cy - bh * 0.34, L * 0.02), (0, 1, 0), (0, 0, 1), 0.03, 0.035, (1, 0, 0), 0.012, 6), C.METAL, ["body"])
+    # shaggy coats: melt the locks into one mass of big shards, like the hero yak
+    if shag:
+        cols = o["shag"][0]
+        legs_all = [f"leg_{sd}" for sd in QUAD_LEGS] + [f"leg_{sd}_lo" for sd in QUAD_LEGS]
+        for name, budget, bones in (("coat", 1600, ["body", "neck", "head", "tail"]), ("legcoat", 600, legs_all)):
+            out = fuse(R.parts[name].mesh_only(), voxel=min(0.012, L * 0.012), tris=budget, planar=math.radians(7))
+            if out is None:
+                continue
+            V, F = out
+            t = V[F]
+            nrm = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+            ny = nrm[:, 1] / (np.linalg.norm(nrm, axis=1) + 1e-12)
+            col = np.where(ny < -0.4, cols[-1], cols[0])
+            NP = Part(R.skel)
+            NP.mesh(Mesh(V, F, col), bones, window=0.08)
+            R.parts[name] = NP
     return R.assemble()
 
 

@@ -456,6 +456,16 @@ Form (Voxel-Remesh) und reduziert sie auf ein Dreiecksbudget (Decimate). Das erg
 unregelmäßigen Facetten von gesculpteten und dann reduzierten Modellen. Gelenkgewichte werden danach
 neu berechnet. Ohne `bpy` läuft der Build trotzdem, die Hero-Teile bleiben dann unverschmolzen.
 
+### Gemalte Oberfläche für alle Modelle (ab 0.17)
+
+- **Alle Modelle** außer Gelände und Effekten bekommen beim Schreiben eine gemalte Oberfläche in die
+  Eckfarben: Mulden etwas kühler, vom Hauptlicht (oben vorne links) abgewandte Flächen zart
+  lavendelblau, leichte Helligkeitsunterschiede pro Fläche. Offene Kanten bleiben neutral, damit
+  Module (Wände, Dächer) an den Stößen gleich aussehen. Biome und Jahreszeiten funktionieren weiter.
+- **Figuren und Tiere** bekommen zusätzlich einen gemalten Texturatlas pro Modell (`painted_0`).
+- **Zottelfell** (Schaf, Bär, Eisbär) wird wie beim Yak zu einer Masse verschmolzen.
+- Der Bevy-Headless-Test läuft in Teilen: `LPK_CHECK_SHARD=i/n`.
+
 ### Gemalte Hero-Texturen (ab 0.16)
 
 Hero-Teile können statt der gemeinsamen Palette eine eigene, im Code gemalte Textur bekommen

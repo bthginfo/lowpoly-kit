@@ -77,6 +77,46 @@ def _paint(mesh, level):
     return out * jit[:, None]
 
 
+def _finish(mesh):
+    """Painted finish for every ordinary (flat-faceted) part, per corner, multiplied in:
+    hollows a little cooler, faces turned away from a key light (upper front left) a soft lavender,
+    and a faint per-face value jitter. Open borders count as flat, so modules that butt against each
+    other (walls, roofs) get the same colour along the joint."""
+    v, f = mesh.v, mesh.f
+    fn = mesh.face_normals()
+    t = v[f]
+    area = np.linalg.norm(np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]), axis=1)
+    vn = np.zeros_like(v)
+    for k in range(3):
+        np.add.at(vn, f[:, k], fn * area[:, None])
+    vn /= np.linalg.norm(vn, axis=1, keepdims=True) + 1e-12
+    acc = np.zeros(len(v)); cnt = np.zeros(len(v))
+    for a, b in ((0, 1), (1, 2), (2, 0), (1, 0), (2, 1), (0, 2)):
+        d = v[f[:, a]] - v[f[:, b]]
+        L = np.linalg.norm(d, axis=1) + 1e-9
+        np.add.at(acc, f[:, a], np.einsum("ij,ij->i", vn[f[:, a]], d) / L)
+        np.add.at(cnt, f[:, a], 1)
+    cv = acc / np.maximum(cnt, 1)
+    # boundary vertices (on an edge used by one face only) stay neutral
+    e = np.sort(np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]), axis=1)
+    ue, ec = np.unique(e, axis=0, return_counts=True)
+    bnd = np.zeros(len(v), bool); bnd[ue[ec == 1].ravel()] = True
+    cv[bnd] = 0.0
+    s = max(np.percentile(np.abs(cv), 90), 1e-6)
+    cv = np.clip(cv / s, -1, 1)[f].reshape(-1)
+    k_conc = np.clip(-cv, 0, 1)[:, None] * 0.3
+    out = (1 - k_conc) + k_conc * np.array((0.78, 0.84, 1.0))
+    L = np.array((-0.45, 0.75, 0.5)); L /= np.linalg.norm(L)
+    lit = np.clip(fn @ L, 0, 1) ** 0.7
+    shade = np.array((0.9, 0.9, 0.98))
+    out = out * np.repeat(shade + (1 - shade) * lit[:, None], 3, axis=0)
+    # deterministic per-face jitter from the face position (same face -> same value in every build)
+    c = t.mean(1)
+    h = np.sin(c @ np.array((12.9898, 78.233, 37.719)) * 43758.5453) % 1.0
+    jit = np.repeat(1.0 - 0.035 * h, 3)
+    return out * jit[:, None]
+
+
 def _soft_normals(mesh, crease=52.0):
     """Per-corner normals averaged over the faces round a vertex that bend less than `crease`
     degrees from the corner's own face: soft surfaces that keep their hard edges."""
@@ -98,7 +138,7 @@ def _soft_normals(mesh, crease=52.0):
     return out
 
 
-def write_glb(path, parts, name, extras, colorway="summer", rig=None):
+def write_glb(path, parts, name, extras, colorway="summer", rig=None, finish=True):
     """parts: Mesh, or list of (Mesh, "palette" | "water" | ...). Returns triangle count.
 
     rig (optional): {"joints": [{"name", "parent" (index or -1), "head" (x, y, z)}],
@@ -161,6 +201,25 @@ def write_glb(path, parts, name, extras, colorway="summer", rig=None):
 
     solid_prims, water_prims, tris_total = [], [], 0
     hero_tex, hero_prims = [], []
+    # one painted atlas per model: unwrap all painted parts together, bake once
+    atlas_uv = {}
+    paint_idx = [i for i, (_, k) in enumerate(parts) if ctex[i] and k != "water"]
+    if paint_idx and not __import__("os").environ.get("LPK_NOPAINT"):
+        from . import texbake
+        vs, fs, cs, off = [], [], [], 0
+        for i in paint_idx:
+            m_ = parts[i][0]
+            vs.append(m_.v); fs.append(m_.f + off); cs.append(m_.c); off += len(m_.v)
+        V_, F_, C_ = np.concatenate(vs), np.concatenate(fs), np.concatenate(cs)
+        uv_all = texbake.unwrap(V_, F_, margin=0.004)
+        if uv_all is not None:
+            hero_req = max(ctex[i] for i in paint_idx) >= 512        # explicit hero parts may get a large atlas
+            size = 1024 if (hero_req and len(F_) > 4500) else 512 if (hero_req or len(F_) > 2500) else 256
+            hero_tex.append(texbake.bake(V_, F_, C_, uv_all, size=size, colorway=colorway))
+            pos_ = 0
+            for i in paint_idx:
+                n_ = len(parts[i][0].f) * 3
+                atlas_uv[i] = uv_all[pos_:pos_ + n_]; pos_ += n_
     from .bake import ao as _ao
     solid_idx = [i for i, (_, k) in enumerate(parts) if k != "water"]
     ao_vals = dict(zip(solid_idx, _ao([parts[i][0] for i in solid_idx])))
@@ -172,13 +231,10 @@ def write_glb(path, parts, name, extras, colorway="summer", rig=None):
             nrm = _soft_normals(mesh, 30.0 if csoft[pi_] == 2 else 75.0).astype(np.float32)
         uv = np.repeat(np.array([palette.uv(c) for c in mesh.c], np.float32), 3, axis=0)
         hero = None
-        if ctex[pi_]:                    # painted texture of its own (lpk/texbake.py)
-            from . import texbake
-            uvp = texbake.unwrap(mesh.v, mesh.f)
-            if uvp is not None:
-                uv = np.stack([uvp[:, 0], 1.0 - uvp[:, 1]], 1).astype(np.float32)   # glTF: v from the top
-                hero_tex.append(texbake.bake(mesh.v, mesh.f, mesh.c, uvp, size=int(ctex[pi_]), colorway=colorway))
-                hero = len(hero_tex) - 1
+        if pi_ in atlas_uv:              # painted atlas shared by all painted parts (lpk/texbake.py)
+            uvp = atlas_uv[pi_]
+            uv = np.stack([uvp[:, 0], 1.0 - uvp[:, 1]], 1).astype(np.float32)   # glTF: v from the top
+            hero = 0
         n = len(pos)
         idx = np.arange(n, dtype=np.uint16 if n < 65536 else np.uint32)
         prim = {"attributes": {"POSITION": acc(pos, 5126, "VEC3", 34962, minmax=True),
@@ -196,6 +252,8 @@ def write_glb(path, parts, name, extras, colorway="summer", rig=None):
             rgb = np.stack([a ** 1.2, a ** 1.0, a ** 0.65], 1)
             if csoft[pi_]:
                 rgb = rgb * _paint(mesh, csoft[pi_])
+            elif finish and kind in ("palette", "detail"):
+                rgb = rgb * _finish(mesh)
             rgb = rgb ** 2.2                                              # vertex colours are linear
             col = np.empty((n, 4), np.uint8)
             col[:, :3] = np.clip(np.round(rgb * 255), 0, 255).astype(np.uint8)

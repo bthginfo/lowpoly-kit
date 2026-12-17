@@ -73,7 +73,11 @@ jobs:
         with:
           workspaces: adapters/bevy_lowpoly_kit
       - name: Headless-Test (lädt alle Modelle, prüft Collider, Colorway-Tausch und Animationen)
-        run: ulimit -s unlimited && cargo run --example headless_check -- ../../dist
+        # in 8 parts: loading all 1000+ assets (with painted textures) at once does not fit a runner's memory
+        run: |
+          ulimit -s unlimited
+          cargo build --example headless_check
+          for i in 0 1 2 3 4 5 6 7; do LPK_CHECK_SHARD=$i/8 cargo run --example headless_check -- ../../dist; done
         env:
           RUST_MIN_STACK: "67108864"   # big meshes and animation graphs overflow the default stacks in debug builds
       - name: Autotiling Python == JavaScript == Rust

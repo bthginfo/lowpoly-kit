@@ -12,7 +12,7 @@ import io
 from PIL import Image
 
 GRID = 16     # 16x16 cells (256 slots)
-CELL = 16     # px per cell -> 128x128 texture
+CELL = 4      # px per cell (sampled at cell centres, nearest filter) -> 64x64 texture
 
 # index -> name (stable, never reorder: assets reference these numbers)
 NAMES = ["bark", "wood_light", "wood", "leaf_dark", "leaf", "leaf_light", "stone", "stone_light",

@@ -1029,4 +1029,5 @@ def assemble(F, o):
     if s != 1.0:
         parts = [(pm.scale(s, s, s), k) for pm, k in parts]
     joints = [{"name": n, "parent": NAMES.index(p) if p else -1, "head": tuple(F.H[n] * s)} for n, p, h in SKELETON]
-    return {"parts": parts, "rig": {"joints": joints, "part_skin": skins, "part_joints": part_joints}}
+    # every part gets a painted texture of its own (lpk/texbake.py)
+    return {"parts": parts, "rig": {"joints": joints, "part_skin": skins, "part_joints": part_joints, "part_tex": [256] * len(parts)}}
