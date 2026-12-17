@@ -901,10 +901,16 @@ def quad_clips(o):
         return {"neck": {"rotation": (3 * S(u), 0, 0)}, "head": {"rotation": (4 * S(u + 0.25), 8 * S(u * 2) if o.get("look", True) else 0, 0)},
                 "tail": {"rotation": (0, 25 * S(u * 3), 0)}, "body": {"translation": (0, 0.005 * S(u), 0)}}
 
+    def flex(p, leg, ph, u, amp):
+        """Lower leg folds while the leg swings forward: carpus lifts the hoof back, hock brings it forward."""
+        k = max(0.0, Cc(u + ph))
+        p[leg + "_lo"] = {"rotation": ((1 if leg[4] == "f" else -1) * amp * 1.1 * k, 0, 0)}
+
     def walk(u, amp=22, bob=0.02):
         p = idle(u)
         for leg, ph in (("leg_fl", 0), ("leg_br", 0), ("leg_fr", 0.5), ("leg_bl", 0.5)):
             p[leg] = {"rotation": (-amp * S(u + ph), 0, 0)}
+            flex(p, leg, ph, u, amp)
         p["body"] = {"translation": (0, bob * abs(S(u * 2)) - bob / 2, 0)}
         p["head"] = {"rotation": (5 * S(u * 2), 0, 0)}
         return p
@@ -913,6 +919,7 @@ def quad_clips(o):
         p = walk(u, amp=40, bob=0.06)
         for leg, ph in (("leg_fl", 0), ("leg_fr", 0.1), ("leg_bl", 0.5), ("leg_br", 0.6)):
             p[leg] = {"rotation": (-40 * S(u + ph), 0, 0)}
+            flex(p, leg, ph, u, 45)
         p["body"]["rotation"] = (6 * S(u), 0, 0)
         return p
 
@@ -952,8 +959,12 @@ def quad_clips(o):
         lh = o.get("leg", 0.4) * 0.85
         p = {"body": {"translation": (0, -lh + 0.008 * S(u), 0)}, "neck": {"rotation": (35, 25, 0)}, "head": {"rotation": (25, 0, 0)},
              "tail": {"rotation": (10, 40, 0)}}
-        p["leg_fl"] = {"rotation": (-85, 0, 0)}; p["leg_fr"] = {"rotation": (-85, 0, 0)}
-        p["leg_bl"] = {"rotation": (85, 0, 0)}; p["leg_br"] = {"rotation": (85, 0, 0)}
+        p["leg_fl"] = {"rotation": (-75, 0, 0)}; p["leg_fr"] = {"rotation": (-75, 0, 0)}
+        p["leg_bl"] = {"rotation": (70, 0, 0)}; p["leg_br"] = {"rotation": (70, 0, 0)}
+        for lg in ("leg_fl", "leg_fr"):
+            p[lg + "_lo"] = {"rotation": (60, 0, 0)}
+        for lg in ("leg_bl", "leg_br"):
+            p[lg + "_lo"] = {"rotation": (-60, 0, 0)}
         return p
     return {"idle": clip(2.0, idle, J), "walk": clip(0.9 / sp, walk, J), "run": clip(0.5 / sp, run, J), "eat": clip(1.6, eat, J),
             "attack": clip(0.8, attack, J), "hit": clip(0.5, hit, J), "die": clip(1.2, die, J), "sleep": clip(3.0, sleep, J)}

@@ -58,6 +58,7 @@ def write_glb(path, parts, name, extras, colorway="summer", rig=None):
     pj_in = None
     if rig:
         pj_in = rig.get("part_joints") or [rig.get("face_joint")] + [None] * (len(parts) - 1)
+    skin_in = (rig or {}).get("part_skin") or [None] * len(parts)
     clean, cjoints = [], []
     for pi, (m, k) in enumerate(parts):
         fj = None
@@ -66,8 +67,12 @@ def write_glb(path, parts, name, extras, colorway="summer", rig=None):
             area = np.linalg.norm(np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]), axis=1)
             keep = area > 1e-9
             if rig:
-                src = pj_in[pi] if pi < len(pj_in) else None
-                fj = np.asarray(src)[keep] if src is not None else np.zeros(int(keep.sum()), int)
+                sk = skin_in[pi] if pi < len(skin_in) else None
+                if sk is not None:
+                    fj = (np.asarray(sk[0])[keep], np.asarray(sk[1])[keep])      # smooth skin: per corner
+                else:
+                    src = pj_in[pi] if pi < len(pj_in) else None
+                    fj = np.asarray(src)[keep] if src is not None else np.zeros(int(keep.sum()), int)
             m = type(m)(m.v, m.f[keep], m.c[keep])
         if len(m.f):
             clean.append((m, k)); cjoints.append(fj)
@@ -112,7 +117,16 @@ def write_glb(path, parts, name, extras, colorway="summer", rig=None):
             prim["targets"] = [{"POSITION": acc(d, 5126, "VEC3", 34962, minmax=True)} for d in wave_targets(pos)]
             water_prims.append(prim)
         else:
-            if rig:
+            if rig and isinstance(fj, tuple):
+                jnt = fj[0].reshape(-1, 4).astype(np.uint8)
+                w = fj[1].reshape(-1, 4).astype(np.float64)
+                wgt = np.floor(w * 255 + 0.5).astype(np.int32)
+                wgt[:, 0] += 255 - wgt.sum(1)                       # exact sum for normalized bytes
+                wgt = wgt.astype(np.uint8)
+                jnt = np.where(wgt == 0, 0, jnt).astype(np.uint8)  # no joint index without weight
+                prim["attributes"]["JOINTS_0"] = acc(jnt, 5121, "VEC4", 34962)
+                prim["attributes"]["WEIGHTS_0"] = acc(wgt, 5121, "VEC4", 34962, normalized=True)
+            elif rig:
                 jnt = np.zeros((n, 4), np.uint8); jnt[:, 0] = np.repeat(fj, 3)
                 wgt = np.zeros((n, 4), np.uint8); wgt[:, 0] = 255
                 prim["attributes"]["JOINTS_0"] = acc(jnt, 5121, "VEC4", 34962)
