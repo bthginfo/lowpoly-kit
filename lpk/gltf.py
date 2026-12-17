@@ -142,12 +142,14 @@ def write_glb(path, parts, name, extras, colorway="summer", rig=None):
                 "material": kinds.index(kind)}
         if pi_ in ao_vals and not __import__("os").environ.get("LPK_NOAO"):
             a = ao_vals[pi_][mesh.f].reshape(-1)
+            if csoft[pi_] == 2:          # fur is all crevices: keep it bright, shade only the deep pockets
+                a = 1 - (1 - a) * 0.55
             # painted look: occlusion cools towards blue instead of going grey (skylight bounce)
             rgb = np.stack([a ** 1.2, a ** 1.0, a ** 0.65], 1)
             if csoft[pi_] == 2:          # painted fur: bright on top, cool blue towards the belly
                 y = mesh.v[mesh.f].reshape(-1, 3)[:, 1]
                 t = np.clip((y - y.min()) / max(np.ptp(y), 1e-6), 0, 1) ** 0.8
-                rgb = rgb * (np.array((0.78, 0.86, 1.0)) * (1 - t)[:, None] + t[:, None])
+                rgb = rgb * (np.array((0.84, 0.9, 1.0)) * (1 - t)[:, None] + t[:, None])
             rgb = rgb ** 2.2                                              # vertex colours are linear
             col = np.empty((n, 4), np.uint8)
             col[:, :3] = np.clip(np.round(rgb * 255), 0, 255).astype(np.uint8)

@@ -693,17 +693,24 @@ def _fur_col(main, shade, deep):
     return f
 
 
-def _lock(P, p, n, g, L, w, col, bones, rng, lift=1.0):
-    """One chunky pointed lock of fur: a wide faceted leaf rooted at p, running along g."""
+def _lock(P, p, n, g, L, w, col, bones, rng, lift=1.0, curl=1.0):
+    """One lock of fur as a small loft: a broad blade with a raised centre ridge (two lit halves),
+    rooted under the skin at p, running along g and curling back towards the body at the tip."""
     n = _unit(n); g = _unit(g - n * (g @ n)); sd = _unit(np.cross(n, g))
     L *= rng.uniform(0.85, 1.15); w *= rng.uniform(0.85, 1.15)
-    tw = sd * w * rng.uniform(-0.12, 0.12)
-    pts = [p - n * w * 0.35 + sd * w * 0.5, p - n * w * 0.35 - sd * w * 0.5, p - n * w * 0.3 - g * w * 0.35,
-           p + n * w * 0.32 * lift + g * L * 0.3,
-           p + n * w * 0.12 * lift + g * L * 0.42 + sd * w * 0.55, p + n * w * 0.12 * lift + g * L * 0.42 - sd * w * 0.55,
-           p + n * w * 0.1 * lift + g * L * 0.75 + sd * w * 0.18 + tw * 0.5,
-           p + g * L - n * w * 0.06 + tw]
-    P.hull(pts, col, bones)
+    bend = rng.uniform(-0.25, 0.25)
+    G, spine = [], []
+    T = (0.0, 0.22, 0.45, 0.7, 0.88, 1.0)
+    for t in T:
+        lift_t = w * 0.32 * lift * math.sin(math.pi * min(t, 0.85) / 0.85 * 0.5) - curl * L * 0.22 * t * t
+        c = p - n * w * 0.28 + g * L * t + n * (lift_t + w * 0.28 * (1 - (1 - t) ** 2)) + sd * bend * L * t * t * 0.4
+        hw = w * 0.5 * max(1 - t ** 1.6, 0.0) * (1 + 0.25 * math.sin(math.pi * t))
+        th = w * 0.3 * max(1 - t, 0.0) + 0.002
+        bh = w * 0.08 * max(1 - t, 0.0) + 0.001
+        if t == 1.0:
+            hw = 0.002
+        G.append([c + sd * hw, c + n * th, c - sd * hw, c - n * bh]); spine.append(c)
+    P.grid(np.array(G), col, bones, closed=True, centers=np.array(spine), cap0=True, cap1=True)
 
 
 def _bevel_box(c, hx, hy, hz, b):
@@ -721,7 +728,7 @@ def yak(o, rng):
     forelock, flat slate muzzle, thick swept horns with big bells on straps, stubby legs and hooves."""
     WHITE, SHADE, DEEP = C.SNOW, C.ICE, C.ICE
     BLUE, STRAP, GOLD, GOLD2 = o.get("blue", C.GLASS), C.ICE_DARK, C.FLOWER_YELLOW, C.HAIR_BLOND
-    fur = _fur_col(WHITE, SHADE, DEEP)
+    fur = _fur_col(WHITE, WHITE, SHADE)
     lx, lz = 0.25, 0.3
     spec = [("body", None, (0, 0.72, 0)), ("neck", "body", (0, 0.86, 0.34)), ("head", "neck", (0, 0.82, 0.56)), ("tail", "body", (0, 0.9, -0.56))]
     tops, lows, feet = {}, {}, {}
@@ -750,7 +757,7 @@ def yak(o, rng):
         return q, n
 
     core = [surf(s, a)[0] - surf(s, a)[1] * 0.05 for s in np.linspace(-0.95, 0.95, 9) for a in np.linspace(0, TAU, 12, endpoint=False)]
-    P.hull(core, SHADE, ["body"])
+    P.hull(core, WHITE, ["body"])
     rows = np.linspace(0.78, -0.96, 8)
     for k, s in enumerate(rows):
         r = math.sqrt(max(1 - s * s, 0.05))
@@ -791,11 +798,24 @@ def yak(o, rng):
     hc = np.array((0, 0.8, 0.6))
     P.hull([hc + _unit(v) * (0.2, 0.19, 0.17) for v in rng.normal(size=(40, 3))], WHITE, ["head"])
     mz = np.array((0, 0.645, 0.8))
-    S.hull(_bevel_box(mz, 0.175, 0.11, 0.1, 0.055) + [mz + (sx * 0.12, 0.12, -0.09) for sx in (-1, 1)], BLUE, ["head"])
-    S.hull(_bevel_box(mz + (0, 0.13, -0.04), 0.075, 0.06, 0.07, 0.03), BLUE, ["head"])
+    rings, cs = [], []
+    for dz, hw, up, dn, dy in ((-0.17, 0.14, 0.11, 0.1, 0.03), (-0.09, 0.165, 0.105, 0.115, 0.0), (-0.01, 0.178, 0.1, 0.12, -0.01),
+                               (0.06, 0.172, 0.095, 0.112, -0.012), (0.1, 0.145, 0.075, 0.09, -0.012), (0.118, 0.085, 0.04, 0.05, -0.01)):
+        c = mz + (0, dy, dz); ring = []
+        for j in range(14):
+            a = TAU * j / 14
+            ca, sa = math.cos(a), math.sin(a)
+            x = hw * math.copysign(abs(ca) ** (2 / 2.8), ca)
+            y = (up if sa > 0 else dn) * math.copysign(abs(sa) ** (2 / 2.8), sa)
+            ring.append(c + (x, y, 0))
+        rings.append(ring); cs.append(c)
+    S.grid(np.array(rings), BLUE, ["head"], centers=np.array(cs), cap0=True, cap1=True)
+    # bridge of the nose running up into the forelock
+    S.hull(_bevel_box(mz + (0, 0.13, -0.06), 0.08, 0.07, 0.07, 0.035), BLUE, ["head"])
     for sx in (-1, 1):
-        nc = mz + (sx * 0.072, 0.01, 0.1)
-        H.hull(slab(nc, (1, 0, 0), (0, 1, 0), 0.04, 0.024, (0, 0, 1), 0.012, 6), C.HAIR_BLACK, ["head"])
+        nc = mz + (sx * 0.068, 0.0, 0.112)
+        ua = (math.cos(0.45) * sx, math.sin(0.45), 0)
+        H.hull(slab(nc, ua, (-math.sin(0.45) * sx, math.cos(0.45), 0), 0.036, 0.017, (sx * 0.15, 0, 1), 0.012, 8), C.HAIR_BLACK, ["head"])
         ec = hc + (sx * 0.125, -0.01, 0.2)
         eye(H, ec, 0.042, (sx * 0.55, 0.05, 1), ["head"])
         # heavy upper lid, sloping down towards the nose: a determined look
@@ -809,37 +829,50 @@ def yak(o, rng):
     # forelock and crest
     for x in (-0.12, -0.04, 0.04, 0.12):
         _lock(P, hc + (x, 0.18, 0.0), (x * 2, 1, 0.5), np.array((x * 1.5, 0.1, 1.0)), 0.15, 0.16, fur, ["head"], rng)
-    for x, zz in ((0.0, -0.06), (-0.08, -0.1), (0.08, -0.1)):
-        _lock(P, hc + (x, 0.2, zz), (x, 1, -0.2), np.array((x * 2, 1.0, -0.55)), 0.26, 0.14, fur, ["head"], rng)
+    for x, zz in ((0.0, -0.04), (-0.07, -0.09), (0.07, -0.09), (0.0, -0.14)):
+        _lock(P, hc + (x, 0.2, zz), (x, 1, -0.2), np.array((x * 2.5, 1.0, -0.35)), 0.36, 0.17, fur, ["head"], rng)
     # beard
     for x, L in ((-0.13, 0.3), (-0.065, 0.42), (0.0, 0.5), (0.065, 0.42), (0.13, 0.3)):
         _lock(P, mz + (x, -0.07, -0.04), (x * 2, -0.3, 1), np.array((x * 0.8, -1.0, 0.12)), L, 0.15, fur, ["head"], rng)
 
     # --- horns: thick, swept out then up, with bells on straps
     for sx in (-1, 1):
-        pts = [(sx * 0.06, 0.95, 0.6), (sx * 0.26, 0.95, 0.63), (sx * 0.44, 0.99, 0.65), (sx * 0.56, 1.1, 0.67), (sx * 0.56, 1.24, 0.69), (sx * 0.47, 1.33, 0.7)]
-        G, Cc = chain_rings(pts, [(0, 0.1, 0.09), (1, 0.096, 0.088), (2, 0.08, 0.075), (3, 0.06, 0.058), (4, 0.038, 0.036), (5, 0.006, 0.006)], 9, front=(0, 0, 1))
+        pts = [(sx * 0.08, 0.96, 0.6), (sx * 0.28, 0.93, 0.62), (sx * 0.47, 0.94, 0.63), (sx * 0.6, 1.04, 0.64), (sx * 0.63, 1.18, 0.63), (sx * 0.57, 1.3, 0.6), (sx * 0.5, 1.36, 0.58)]
+        G, Cc = chain_rings(pts, [(0, 0.11, 0.1), (1, 0.108, 0.098), (2, 0.094, 0.086), (3, 0.075, 0.07), (4, 0.055, 0.05), (5, 0.03, 0.028), (6, 0.005, 0.005)], 9, front=(0, 0, 1))
         S.grid(G, BLUE, ["head"], centers=Cc, cap0=True, cap1=True)
-        hp = np.array((sx * 0.36, 0.965, 0.64))
+        hp = np.array((sx * 0.38, 0.935, 0.625))
         # strap: a band wrapped round the horn, then hanging down to the ring
-        wrap = lathe([(0.102, -0.035), (0.106, 0.0), (0.102, 0.035)], 10, STRAP)
+        wrap = lathe([(0.112, -0.045), (0.118, 0.0), (0.112, 0.045)], 10, STRAP)
         S.mesh(wrap.rot("z", 90).move(*hp), ["head"])
-        S.hull([hp + (dx, -0.06, dz) for dx in (-0.016, 0.016) for dz in (-0.034, 0.034)] +
-               [hp + (dx, -0.16, dz) for dx in (-0.016, 0.016) for dz in (-0.034, 0.034)], STRAP, ["head"])
-        ring = lathe([(0.045 + 0.013 * math.cos(t), 0.013 * math.sin(t)) for t in np.linspace(-math.pi, math.pi, 7)][::-1], 10, STRAP)
+        S.hull([hp + (dx, -0.08, dz) for dx in (-0.02, 0.02) for dz in (-0.045, 0.045)] +
+               [hp + (dx, -0.165, dz) for dx in (-0.02, 0.02) for dz in (-0.045, 0.045)], STRAP, ["head"])
+        ring = lathe([(0.05 + 0.016 * math.cos(t), 0.016 * math.sin(t)) for t in np.linspace(-math.pi, math.pi, 7)][::-1], 10, STRAP)
         if ring.volume() < 0:
             ring.f = ring.f[:, ::-1]
         S.mesh(ring.rot("z", 90).move(*(hp + (0, -0.19, 0))), ["head"])
         bt = hp + (0, -0.23, 0.05)
-        prof = [(0.15, 0.0), (0.162, 0.018), (0.15, 0.035), (0.118, 0.1), (0.1, 0.17), (0.07, 0.2), (0.03, 0.21)]
         k = 1.25
-        bell = lathe([(r * k, (y - 0.21) * k) for r, y in prof], 12, GOLD)
+        prof = [(0.0, -0.06), (0.085, -0.07), (0.118, -0.16), (0.142, -0.255), (0.168, -0.265), (0.174, -0.248), (0.152, -0.232),
+                (0.132, -0.16), (0.116, -0.08), (0.098, -0.03), (0.06, 0.0), (0.0, 0.008)]
+        prof = [(r * k, y * k) for r, y in prof]
+        bell = lathe(prof, 16, GOLD)
+        if bell.volume() < 0:
+            bell.f = bell.f[:, ::-1]
+        outer_r = lambda y: float(np.interp(y, [y_ for _, y_ in prof[5:]], [r for r, _ in prof[5:]]))
+        bell = bell.paint(lambda nn, cen: C.TRIM_DARK if math.hypot(cen[0], cen[2]) < outer_r(cen[1]) - 0.01 else None)
         S.mesh(bell.move(*bt), ["head"])
-        band = lathe([(0.134 * k, -0.155 * k), (0.126 * k, -0.12 * k)], 12, GOLD2)
-        S.mesh(band.move(*bt), ["head"])
-        H.hull([bt + (0.135 * k * math.cos(t), -0.207 * k, 0.135 * k * math.sin(t)) for t in np.linspace(0, TAU, 10, endpoint=False)] +
-               [bt + (0.12 * k * math.cos(t), -0.17 * k, 0.12 * k * math.sin(t)) for t in np.linspace(0, TAU, 10, endpoint=False)], C.TRIM_DARK, ["head"])
-        S.mesh(icosphere(0.06, 1, STRAP).scale(1, 1.3, 1).move(*(bt + (0, -0.3, 0))), ["head"])
+        for yb in (-0.205 * k, -0.115 * k):
+            r0 = outer_r(yb)
+            band = lathe([(r0 + 0.004, yb - 0.008), (r0 + 0.012, yb - 0.004), (r0 + 0.012, yb + 0.004), (r0 + 0.004, yb + 0.008)], 16, GOLD2)
+            S.mesh(band.move(*bt), ["head"])
+        ym = -0.16 * k; r0 = outer_r(ym)
+        for j in range(8):
+            a_ = TAU * (j + 0.5) / 8
+            rad = np.array((math.cos(a_), 0, math.sin(a_))); tan = np.array((-math.sin(a_), 0, math.cos(a_)))
+            c = bt + rad * (r0 + 0.004) + (0, ym, 0)
+            S.hull([c + rad * d + tan * u + np.array((0, v, 0)) for d in (-0.006, 0.012) for u in (-0.022, 0.022) for v in (-0.022, 0.022)], GOLD2, ["head"])
+        S.mesh(icosphere(0.06, 1, STRAP).scale(1, 1.35, 1).move(*(bt + (0, -0.33, 0))), ["head"])
+        S.hull([bt + (dx, y, dz) for dx in (-0.012, 0.012) for dz in (-0.012, 0.012) for y in (-0.08, -0.3)], STRAP, ["head"])
 
     # --- stubby legs, fur skirts and big hooves
     for sd in QUAD_LEGS:
