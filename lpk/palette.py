@@ -29,7 +29,7 @@ NAMES = ["bark", "wood_light", "wood", "leaf_dark", "leaf", "leaf_light", "stone
          # 53+: people
          "skin_light", "skin_mid", "skin_tan", "skin_dark", "hair_blond", "hair_brown", "hair_black", "hair_red", "hair_grey", "skin_green",
          # 63+: character accents
-         "navy", "periwinkle", "turquoise", "gold", "gold_dark"]
+         "navy", "periwinkle", "turquoise", "gold", "gold_dark", "fur_mid", "fur_dark"]
 C = type("C", (), {n.upper(): i for i, n in enumerate(NAMES)})
 
 EMISSIVE = {C.FIRE, C.FIRE_CORE, C.LAVA, C.LAMP}
@@ -52,7 +52,7 @@ COLORWAYS = {
         "accent": "#3f8fa0", "accent_dark": "#2f6a7a", "cloth": "#b84a4a", "paper": "#f3ead6",
         "skin_light": "#f2cfb0", "skin_mid": "#d9a67c", "skin_tan": "#b07a52", "skin_dark": "#7a4f35",
         "hair_blond": "#e0c070", "hair_brown": "#6a4430", "hair_black": "#2a2422", "hair_red": "#b0502a", "hair_grey": "#b8b4ae", "skin_green": "#7f9a4a",
-        "navy": "#2c3c84", "periwinkle": "#6d86cc", "turquoise": "#45c2d6", "gold": "#e8aa2c", "gold_dark": "#a86d1c",
+        "navy": "#2c3c84", "periwinkle": "#6d86cc", "turquoise": "#45c2d6", "gold": "#e8aa2c", "gold_dark": "#a86d1c", "fur_mid": "#dde4f1", "fur_dark": "#aebbd6",
     },
     "autumn": {
         "leaf_dark": "#2f5240", "leaf": "#d0702a", "leaf_light": "#e8b23a", "grass": "#9a9a4a",

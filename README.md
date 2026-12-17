@@ -456,6 +456,15 @@ Form (Voxel-Remesh) und reduziert sie auf ein Dreiecksbudget (Decimate). Das erg
 unregelmäßigen Facetten von gesculpteten und dann reduzierten Modellen. Gelenkgewichte werden danach
 neu berechnet. Ohne `bpy` läuft der Build trotzdem, die Hero-Teile bleiben dann unverschmolzen.
 
+### Gemalte Hero-Texturen (ab 0.16)
+
+Hero-Teile können statt der gemeinsamen Palette eine eigene, im Code gemalte Textur bekommen
+(`lpk/texbake.py`): Blender wickelt das Teil ab (Smart UV Project), dann wird jedes Texel aus der
+Palettenfarbe der Fläche plus prozeduraler „Pinselarbeit“ an seiner 3D-Position gemalt – weiche
+Flecken und Körnung, ein kühl-warmer Farbdrift im Fell, angelaufenes Gold mit blanken Kratzern,
+hellere Streifen auf Horn und Huf. Dazu kommt eine passende Metall/Rauheit-Textur. Die Materialien
+heißen `painted_*`; die Adapter (three.js, Bevy) lassen sie beim Biom-/Jahreszeitenwechsel unverändert.
+
 ### Stil-Details (ab 0.12)
 
 - **Ambient Occlusion** wird pro Vertex gebacken und als `COLOR_0` gespeichert (Engines multiplizieren es automatisch). `LPK_NOAO=1` schaltet es ab.

@@ -113,6 +113,7 @@ export async function loadKit(base = './', { fetchGlb } = {}) {
         const name = o.material.name;
         o.castShadow = shadows && name !== 'water';
         o.receiveShadow = shadows;
+        if (name.startsWith('painted_')) return;      // hero parts keep their own painted texture
         const b = name === 'palette_fringe' ? (fringe ?? biome) : biome;
         o.material = materialFor(o.material, b, name === 'water');
         mats.add(o.material);

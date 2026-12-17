@@ -18,8 +18,8 @@ except Exception:          # pragma: no cover - optional dependency
     HAVE_BPY = False
 
 
-def fuse(mesh: Mesh, voxel=0.02, tris=4000, smooth=0):
-    """Union + remesh + decimate. Returns (vertices, triangles) or None without bpy."""
+def fuse(mesh: Mesh, voxel=0.02, tris=4000, smooth=0, planar=0.0):
+    """Union + remesh + decimate (+ planar dissolve, angle in radians). Returns (V, F) or None."""
     if not HAVE_BPY or len(mesh.f) == 0:
         return None
     import bpy
@@ -43,6 +43,11 @@ def fuse(mesh: Mesh, voxel=0.02, tris=4000, smooth=0):
         d = ob.modifiers.new("decimate", "DECIMATE")
         d.decimate_type = "COLLAPSE"; d.ratio = tris / n; d.use_collapse_triangulate = True
         bpy.ops.object.modifier_apply(modifier="decimate")
+    if planar:
+        # merge nearly coplanar triangles into big flat facets ("shards")
+        p = ob.modifiers.new("planar", "DECIMATE")
+        p.decimate_type = "DISSOLVE"; p.angle_limit = planar
+        bpy.ops.object.modifier_apply(modifier="planar")
     ob.data.calc_loop_triangles()
     V = np.array([v.co[:] for v in ob.data.vertices], float)
     F = np.array([t.vertices[:] for t in ob.data.loop_triangles], int)

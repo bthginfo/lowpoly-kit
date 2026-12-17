@@ -1,0 +1,147 @@
+"""Painted texture for hero parts, generated in code (no image model, no hand painting).
+
+Blender unwraps the part (Smart UV Project); then every texel is painted from the face's palette
+colour plus procedural "brush work" evaluated at the texel's 3D position:
+  * soft blotches and fine grain (3D value noise) so big flat facets are not one flat colour,
+  * a slight cool/warm hue drift across the surface,
+  * worn metal on gold: darker tarnish in patches, bright scuffed edges,
+  * lighter streaks on horn and hoof facets.
+Output: base colour PNG and a matching metallic-roughness PNG. Deterministic for a given mesh.
+"""
+from __future__ import annotations
+import io
+import math
+import numpy as np
+from PIL import Image
+from scipy import ndimage
+
+from . import palette
+
+
+def unwrap(v, f, margin=0.02):
+    """Per-corner UVs (len(f)*3, 2) from Blender's Smart UV Project, or None without bpy."""
+    try:
+        import bpy
+    except Exception:
+        return None
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    me = bpy.data.meshes.new("uv")
+    me.from_pydata(np.asarray(v).tolist(), [], np.asarray(f).tolist())
+    me.update()
+    ob = bpy.data.objects.new("uv", me)
+    bpy.context.collection.objects.link(ob)
+    bpy.context.view_layer.objects.active = ob
+    ob.select_set(True)
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.uv.smart_project(angle_limit=math.radians(50), island_margin=margin, area_weight=0.0, scale_to_bounds=True)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    uvl = me.uv_layers.active.data
+    uv = np.zeros((len(f) * 3, 2))
+    # polygons map 1:1 to our triangles; loops in order
+    for pi, poly in enumerate(me.polygons):
+        for k, li in enumerate(poly.loop_indices):
+            uv[pi * 3 + k] = uvl[li].uv[:]
+    bpy.data.objects.remove(ob); bpy.data.meshes.remove(me)
+    return np.round(uv, 6)
+
+
+def _hash3(ix, iy, iz, seed):
+    h = (ix * 73856093) ^ (iy * 19349663) ^ (iz * 83492791) ^ (seed * 2654435761)
+    h = (h ^ (h >> 13)) * 1274126177
+    return ((h ^ (h >> 16)) & 0xFFFF) / 65535.0
+
+
+def vnoise(P, scale, seed=0):
+    """Trilinear 3D value noise in [0, 1] at points P (n, 3)."""
+    Q = P * scale
+    i = np.floor(Q).astype(np.int64); t = Q - i
+    t = t * t * (3 - 2 * t)
+    out = 0.0
+    for dx in (0, 1):
+        for dy in (0, 1):
+            for dz in (0, 1):
+                w = (t[:, 0] if dx else 1 - t[:, 0]) * (t[:, 1] if dy else 1 - t[:, 1]) * (t[:, 2] if dz else 1 - t[:, 2])
+                out = out + w * _hash3(i[:, 0] + dx, i[:, 1] + dy, i[:, 2] + dz, seed)
+    return out
+
+
+GOLDS = {"gold", "gold_dark"}
+HORNS = {"navy", "periwinkle"}
+FURS = {"snow", "fur_mid", "fur_dark", "ice", "flower_white"}
+
+
+def bake(v, f, c, uv, size=512, colorway="summer"):
+    """Rasterise painted base colour + metallic-roughness for one part. Returns (base_png, mr_png)."""
+    cols = palette.colors(colorway)
+    rgb = np.array([[int(cols[n][i:i + 2], 16) / 255 for i in (1, 3, 5)] for n in palette.NAMES])
+    names = palette.NAMES
+    gloss = {palette.NAMES.index(n): rm for n, rm in palette.GLOSS.items()}
+    base = np.zeros((size, size, 3)); mr = np.zeros((size, size, 3)); filled = np.zeros((size, size), bool)
+    mr[..., 0] = 1.0; mr[..., 1] = 0.9
+    V = np.asarray(v, float); F = np.asarray(f, int)
+    T = V[F]                                     # (m, 3, 3)
+    UV = np.asarray(uv).reshape(-1, 3, 2) * (size - 1)
+    UV[..., 1] = (size - 1) - UV[..., 1]         # glTF: v down
+    pix_tri = -np.ones((size, size), int); pix_bary = np.zeros((size, size, 3))
+    for ti in range(len(F)):
+        a, b, cc = UV[ti]
+        x0, y0 = np.floor(np.minimum(np.minimum(a, b), cc)).astype(int)
+        x1, y1 = np.ceil(np.maximum(np.maximum(a, b), cc)).astype(int)
+        x0, y0 = max(x0, 0), max(y0, 0); x1, y1 = min(x1, size - 1), min(y1, size - 1)
+        if x1 < x0 or y1 < y0:
+            continue
+        xs, ys = np.meshgrid(np.arange(x0, x1 + 1) + 0.5, np.arange(y0, y1 + 1) + 0.5)
+        d = (b[1] - cc[1]) * (a[0] - cc[0]) + (cc[0] - b[0]) * (a[1] - cc[1])
+        if abs(d) < 1e-12:
+            continue
+        l0 = ((b[1] - cc[1]) * (xs - cc[0]) + (cc[0] - b[0]) * (ys - cc[1])) / d
+        l1 = ((cc[1] - a[1]) * (xs - cc[0]) + (a[0] - cc[0]) * (ys - cc[1])) / d
+        l2 = 1 - l0 - l1
+        inside = (l0 >= -0.02) & (l1 >= -0.02) & (l2 >= -0.02)
+        yy, xx = np.nonzero(inside)
+        yy = yy + y0; xx = xx + x0
+        pix_tri[yy, xx] = ti
+        pix_bary[yy, xx] = np.stack([l0[inside], l1[inside], l2[inside]], 1)
+    m = pix_tri >= 0
+    tri = pix_tri[m]; bar = np.clip(pix_bary[m], 0, 1)
+    bar /= bar.sum(1, keepdims=True)
+    P = np.einsum("nk,nkd->nd", bar, T[tri])
+    ci = np.asarray(c, int)[tri]
+    col = rgb[ci].copy()
+    n1 = vnoise(P, 6.0, 1); n2 = vnoise(P, 22.0, 2); n3 = vnoise(P, 60.0, 3)
+    is_gold = np.isin(ci, [names.index(n) for n in GOLDS])
+    is_horn = np.isin(ci, [names.index(n) for n in HORNS])
+    is_fur = np.isin(ci, [names.index(n) for n in FURS])
+    # everything: soft blotches + grain
+    val = 1.0 - 0.07 * (n1 - 0.5) - 0.05 * (n3 - 0.5)
+    col *= val[:, None]
+    # fur: cool/warm drift, faint strand grain
+    drift = (n2 - 0.5)[:, None] * np.array((-0.04, -0.01, 0.03))
+    col[is_fur] = np.clip(col[is_fur] + drift[is_fur], 0, 1)
+    # gold: tarnished patches and darker grime low down, bright scuffs in spots
+    tarnish = np.clip((n2 - 0.6) * 2.2, 0, 0.7)[:, None]
+    gold_dark = col * np.array((0.8, 0.68, 0.52))
+    col[is_gold] = (col * (1 - tarnish) + gold_dark * tarnish)[is_gold]
+    scuff = (n3 > 0.82)[:, None]
+    col[is_gold] = np.where(scuff[is_gold], np.clip(col[is_gold] * 1.18, 0, 1), col[is_gold])
+    # horn / hoof / muzzle: lighter streaks along the surface
+    streak = np.clip((vnoise(P * np.array((1, 4, 1)), 14.0, 4) - 0.6) * 2.5, 0, 1)[:, None]
+    col[is_horn] = np.clip(col[is_horn] * (1 + 0.18 * streak[is_horn]), 0, 1)
+    base[m] = col
+    rough = np.full(len(ci), 0.9); metal = np.zeros(len(ci))
+    for k_, (r_, mt) in gloss.items():
+        sel = ci == k_
+        rough[sel] = r_; metal[sel] = mt
+    rough = np.clip(rough + 0.25 * tarnish[:, 0] * is_gold, 0, 1)
+    mr[m, 1] = rough; mr[m, 2] = metal
+    filled[m] = True
+    # bleed the painted texels outwards so mip/filtering never picks up the empty background
+    idx = ndimage.distance_transform_edt(~filled, return_distances=False, return_indices=True)
+    base = base[idx[0], idx[1]]; mr = mr[idx[0], idx[1]]
+
+    def png(a):
+        buf = io.BytesIO()
+        Image.fromarray(np.clip(np.round(a * 255), 0, 255).astype(np.uint8)).save(buf, "PNG")
+        return buf.getvalue()
+    return png(base), png(mr)

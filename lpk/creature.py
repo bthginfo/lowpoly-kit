@@ -25,24 +25,29 @@ class Rig:
         self.skel = Skel(spec, tails or {})
         self.parts = {}
         self.soft = {}
+        self.tex = {}
 
-    def part(self, name, soft=0):
-        """soft: 0 flat facets, 1 smooth shading, 2 smooth + painted top-to-belly gradient."""
+    def part(self, name, soft=0, tex=0):
+        """soft: 0 flat facets, 1 smooth shading, 2 smooth + painted top-to-belly gradient.
+        tex: size of a painted texture of its own (lpk/texbake.py), 0 = shared palette."""
         if name not in self.parts:
             self.parts[name] = Part(self.skel)
             self.soft[name] = soft
+            self.tex[name] = tex
         return self.parts[name]
 
     def assemble(self):
-        parts, skins, soft = [], [], []
+        parts, skins, soft, tex = [], [], [], []
         for name, P in self.parts.items():
             m, sk = P.build()
             if len(m.f):
-                parts.append((m, "palette")); skins.append(sk); soft.append(self.soft[name])
+                parts.append((m, "palette")); skins.append(sk); soft.append(self.soft[name]); tex.append(self.tex[name])
         joints = [{"name": n, "parent": self.names.index(p) if p else -1, "head": tuple(h)} for n, p, h in self.spec]
         rig = {"joints": joints, "part_skin": skins, "part_joints": [None] * len(parts)}
         if any(soft):
             rig["part_soft"] = soft
+        if any(tex):
+            rig["part_tex"] = tex
         return {"parts": parts, "rig": rig}
 
 
@@ -726,11 +731,14 @@ def _bevel_box(c, hx, hy, hz, b):
 
 
 def yak(o, rng):
-    """Stylised hero yak: a front-heavy mass of big pointed locks, head sunk in the mane under a
-    forelock, flat slate muzzle, thick swept horns with big bells on straps, stubby legs and hooves."""
-    WHITE, SHADE, DEEP = C.SNOW, C.ICE, C.ICE
+    """Stylised hero yak, built like a sculpt: big pieces (fur capes, a flame-like crown, cheek wings,
+    a long V beard) are melted into closed masses and thinned to large flat shards (lpk/fuse.py).
+    Value plan: face, beard and crown brightest, body light blue-grey, legs darker. Slate-blue
+    angular muzzle with sunk nostrils, slit eyes under a heavy brow, thick crescent horns, big
+    embossed cowbells on turquoise straps, cloven hooves."""
+    WHITE, MID, DARK = C.SNOW, C.FUR_MID, C.FUR_DARK
     BLUE, PERI, STRAP, GOLD, GOLD2 = C.NAVY, C.PERIWINKLE, C.TURQUOISE, C.GOLD, C.GOLD_DARK
-    fur = _fur_col(WHITE, WHITE, SHADE)
+    fur = WHITE
     lx, lz = 0.25, 0.3
     spec = [("body", None, (0, 0.72, 0)), ("neck", "body", (0, 0.86, 0.34)), ("head", "neck", (0, 0.82, 0.56)), ("tail", "body", (0, 0.9, -0.56))]
     tops, lows, feet = {}, {}, {}
@@ -745,27 +753,27 @@ def yak(o, rng):
     for sd in QUAD_LEGS:
         tails[f"leg_{sd}_lo"] = feet[sd]
     R = Rig(spec, tails)
-    P = R.part("fur", 2); LF = R.part("legfur", 2); S = R.part("soft", 1); H = R.part("hard")
+    P = R.part("fur", 2, 512); FF = R.part("facefur", 2, 512); LF = R.part("legfur", 2, 256)
+    S = R.part("soft", 1, 512); H = R.part("hard", 0, 256)
 
-    # --- body: hidden core + shingled rows of big locks over a front-heavy ellipsoid
-    c0 = np.array((0, 0.8, -0.04)); rx, ry, rz = 0.5, 0.42, 0.62
+    # --- body: hidden core + capes over a front-heavy ellipsoid, lower and behind the head
+    c0 = np.array((0, 0.76, -0.06)); rx, ry, rz = 0.5, 0.4, 0.6
 
     def surf(s, a):
-        f = 1 + 0.16 * s
-        hump = 0.09 * math.exp(-((s - 0.35) / 0.35) ** 2)
+        f = 1 + 0.14 * s
+        hump = 0.08 * math.exp(-((s - 0.35) / 0.35) ** 2)
         r = math.sqrt(max(1 - s * s, 0))
         q = c0 + (rx * f * r * math.sin(a), ry * f * r * math.cos(a) + hump * math.cos(a) ** 2, rz * s)
         n = _unit(((q[0] - c0[0]) / rx ** 2, (q[1] - c0[1]) / ry ** 2, (q[2] - c0[2]) / rz ** 2))
         return q, n
 
     core = [surf(s, a)[0] - surf(s, a)[1] * 0.05 for s in np.linspace(-0.95, 0.95, 9) for a in np.linspace(0, TAU, 12, endpoint=False)]
-    P.hull(core, WHITE, ["body"])
+    P.hull(core, fur, ["body"])
 
-    def tier(srf, s0, s1, A, off, ns, na, bones, tooth_a=0.34, tooth_s=0.12, front=False, thick=0.045, droop=0.0):
-        """A thick cape of fur draped over a surface: solid, bulging into irregular clumps, its free
-        edges (sides, back, optionally front) cut into chunky uneven teeth."""
+    def tier(Pt, srf, s0, s1, A, off, ns, na, bones, tooth_a=0.34, tooth_s=0.12, front=False, thick=0.05, droop=0.0):
+        """A thick cape of fur over a surface, bulging into clumps, free edges cut into big uneven teeth."""
         Go, Gi = [], []
-        bump = rng.uniform(0.0, 0.045, na)
+        bump = rng.uniform(0.0, 0.05, na)
         bump[::2] *= 0.3
         for k, sv in enumerate(np.linspace(s1, s0, ns)):
             ro, ri = [], []
@@ -775,175 +783,190 @@ def yak(o, rng):
                 tip = False
                 if side:
                     big = k % 2 == 0
-                    aa = av + (-1 if i == 0 else 1) * tooth_a * (rng.uniform(0.8, 1.5) if big else 0.2)
+                    aa = av + (-1 if i == 0 else 1) * tooth_a * (rng.uniform(0.9, 1.6) if big else 0.15)
                     tip = big
                 if k == ns - 1:
                     big = i % 2 == 0
-                    ss = sv - tooth_s * (rng.uniform(0.8, 1.4) if big else 0.2); tip = tip or big
+                    ss = sv - tooth_s * (rng.uniform(0.9, 1.5) if big else 0.15); tip = tip or big
                 if front and k == 0:
                     big = i % 2 == 0
-                    ss = sv + tooth_s * (rng.uniform(0.8, 1.4) if big else 0.2); tip = tip or big
+                    ss = sv + tooth_s * (rng.uniform(0.9, 1.5) if big else 0.15); tip = tip or big
                 q, n = srf(ss, aa)
-                o = off + bump[i] * (0.6 + 0.4 * math.sin(k * 1.7 + i)) + (0.02 if tip else 0.0)
-                if not front and k < 2:          # the leading edge sinks into the body: no visible step
-                    o = (o - thick) * (0.15 if k == 0 else 0.7) + (thick if k else 0.0) * 0.5
-                p_ = q + n * o
+                o_ = off + bump[i] * (0.6 + 0.4 * math.sin(k * 1.7 + i)) + (0.02 if tip else 0.0)
+                if not front and k < 2:
+                    o_ = (o_ - thick) * (0.15 if k == 0 else 0.7) + (thick if k else 0.0) * 0.5
+                p_ = q + n * o_
                 if tip and droop:
                     p_ = p_ + np.array((0, -droop, 0))
-                ro.append(p_); ri.append(p_ - n * (0.014 if tip else thick))
+                ro.append(p_); ri.append(p_ - n * (0.012 if tip else thick))
             Go.append(ro); Gi.append(ri)
-        P.solid(np.array(Go), np.array(Gi), fur, bones, closed=False, rim_color=SHADE)
+        Pt.solid(np.array(Go), np.array(Gi), fur, bones, closed=False)
 
-    for A, off, s0, s1, na in ((2.55, 0.04, -0.9, 0.9, 19), (2.0, 0.075, -0.88, 0.88, 15), (1.45, 0.11, -0.85, 0.85, 11), (0.85, 0.145, -0.8, 0.8, 7)):
-        tier(surf, s0, s1, A, off, 13, na, ["body"], tooth_a=0.45 if A > 2.4 else 0.36, droop=0.04)
+    for A, off, s0, s1, na in ((2.55, 0.04, -0.9, 0.9, 13), (2.0, 0.08, -0.88, 0.88, 11), (1.4, 0.12, -0.85, 0.85, 9), (0.8, 0.16, -0.8, 0.8, 5)):
+        tier(P, surf, s0, s1, A, off, 9, na, ["body"], tooth_a=0.55 if A > 2.4 else 0.42, tooth_s=0.16, droop=0.06)
 
-    # --- mane over neck and shoulders (the head sits in front of it)
-    mc = np.array((0, 0.84, 0.3)); mrx, mry, mrz = 0.4, 0.34, 0.32
+    # --- mane over neck and shoulders, rising towards the head
+    mc = np.array((0, 0.88, 0.3)); mrx, mry, mrz = 0.42, 0.4, 0.32
 
     def msurf(s_, a_):
         r = math.sqrt(max(1 - s_ * s_, 0))
         q = mc + (mrx * r * math.sin(a_), mry * r * math.cos(a_), mrz * s_)
         return q, _unit(((q[0] - mc[0]) / mrx ** 2, (q[1] - mc[1]) / mry ** 2, (q[2] - mc[2]) / mrz ** 2))
 
-    tier(msurf, -0.75, 0.75, 2.45, 0.03, 8, 15, ["neck", "body"], tooth_a=0.45, tooth_s=0.2, droop=0.05)
+    tier(P, msurf, -0.75, 0.75, 2.5, 0.03, 7, 11, ["neck", "body"], tooth_a=0.55, tooth_s=0.2, droop=0.06)
 
-    # --- head: big, low, pushed forward
+    # --- head (its fur is a separate, brighter mass)
     hc = np.array((0, 0.8, 0.66)); hrx, hry, hrz = 0.25, 0.23, 0.21
-    P.hull([hc + _unit(v) * (hrx, hry, hrz) for v in rng.normal(size=(48, 3))], WHITE, ["head"])
+    FF.hull([hc + _unit(v) * (hrx, hry, hrz) for v in rng.normal(size=(48, 3))], fur, ["head"])
 
     def hsurf(s_, a_):
         c = hc + (0, 0.05, -0.04); r = math.sqrt(max(1 - s_ * s_, 0))
-        q = c + (0.27 * r * math.sin(a_), 0.24 * r * math.cos(a_), 0.24 * s_)
-        return q, _unit(((q[0] - c[0]) / 0.27 ** 2, (q[1] - c[1]) / 0.24 ** 2, (q[2] - c[2]) / 0.24 ** 2))
+        q = c + (0.28 * r * math.sin(a_), 0.25 * r * math.cos(a_), 0.24 * s_)
+        return q, _unit(((q[0] - c[0]) / 0.28 ** 2, (q[1] - c[1]) / 0.25 ** 2, (q[2] - c[2]) / 0.24 ** 2))
 
-    # forehead fur parted in the middle: two capes falling to the sides, teeth over the brows
     for side in (-1, 1):
         def half(s_, a_, side=side):
             return hsurf(s_, side * (0.55 + a_ * 0.5 + 0.5))
-        tier(half, -0.55, 0.62, 1.2, 0.03, 7, 7, ["head"], tooth_a=0.5, tooth_s=0.2, front=True, droop=0.06)
-    # crown tuft swept up and back
-    for x, h, w_, zz in ((0.0, 0.34, 0.12, 0.62), (-0.1, 0.24, 0.1, 0.58), (0.1, 0.26, 0.1, 0.58), (0.05, 0.2, 0.09, 0.5), (-0.06, 0.18, 0.09, 0.5)):
-        b0 = np.array((x, 1.0, zz))
-        tipp = b0 + (x * 0.6, h, -h * 0.45)
-        P.hull([b0 + (dx, 0, dz) for dx in (-w_, w_) for dz in (-w_ * 0.8, w_ * 0.8)] + [tipp, b0 + (0, h * 0.5, w_ * 0.6) + (x * 0.3, 0, 0)], fur, ["head"])
-    # cheek tufts: big wings flaring out under the horns
+        tier(FF, half, -0.55, 0.62, 1.2, 0.03, 6, 5, ["head"], tooth_a=0.6, tooth_s=0.24, front=True, droop=0.07)
+    # flame-like crown: big shards rising from the brow, swept up and back
+    for x, h, w_, zz, lean in ((0.0, 0.5, 0.15, 0.66, 0.0), (-0.13, 0.36, 0.12, 0.62, -0.25), (0.13, 0.38, 0.12, 0.62, 0.25),
+                               (-0.07, 0.3, 0.12, 0.52, -0.12), (0.08, 0.32, 0.12, 0.5, 0.15), (0.0, 0.28, 0.13, 0.42, 0.0)):
+        b0 = np.array((x, 0.98, zz))
+        tipp = b0 + (lean * h, h, -h * 0.5)
+        mid = b0 + (lean * h * 0.4, h * 0.5, w_ * 0.5)
+        FF.hull([b0 + (dx, 0, dz) for dx in (-w_, w_) for dz in (-w_ * 0.8, w_ * 0.8)] + [tipp, mid, b0 + (lean * h * 0.3, h * 0.45, -w_ * 0.9)], fur, ["head"])
+    # cheek wings flaring out under the horns, pointing down and out
     for sx in (-1, 1):
-        for dy, out, dn in ((0.0, 0.2, 0.12), (-0.09, 0.17, 0.16)):
-            r0 = hc + (sx * 0.2, -0.04 + dy, 0.06)
-            P.hull([r0 + (0, 0.06, 0.05), r0 + (0, 0.06, -0.07), r0 + (0, -0.06, 0.05), r0 + (-sx * 0.04, -0.02, 0.0),
-                    r0 + (sx * out, -dn, 0.0), r0 + (sx * out * 0.55, -dn * 0.4, 0.05)], fur, ["head"])
+        for dy, out, dn, wz in ((0.02, 0.24, 0.14, 0.07), (-0.08, 0.2, 0.22, 0.06), (-0.16, 0.12, 0.24, 0.05)):
+            r0 = hc + (sx * 0.19, -0.04 + dy, 0.07)
+            FF.hull([r0 + (0, 0.06, wz), r0 + (0, 0.06, -0.07), r0 + (0, -0.06, wz), r0 + (-sx * 0.05, -0.02, 0.0),
+                     r0 + (sx * out, -dn, 0.0), r0 + (sx * out * 0.55, -dn * 0.4, wz * 0.8)], fur, ["head"])
+    # beard: a long white V of wedges, the middle one longest
+    mz = np.array((0, 0.63, 0.87))
+    for x, tip_y, w_ in ((-0.16, 0.38, 0.085), (-0.085, 0.28, 0.09), (0.0, 0.17, 0.11), (0.085, 0.28, 0.09), (0.16, 0.38, 0.085)):
+        top = mz + (x, -0.1, -0.03)
+        tip = np.array((x * 1.1, tip_y, top[2] + 0.03))
+        FF.hull([top + (-w_, 0.04, 0.0), top + (w_, 0.04, 0.0), top + (0, 0.04, -0.09), top + (-w_ * 0.8, -0.06, 0.04), top + (w_ * 0.8, -0.06, 0.04),
+                 tip, (top + tip) / 2 + (0, 0, 0.045)], fur, ["head"])
+    # heavy brow ridge overhanging the eyes, sloping down to the nose
+    for sx in (-1, 1):
+        ec = hc + (sx * 0.12, -0.03, 0.2)
+        FF.hull([ec + (sx * 0.09, 0.085, -0.03), ec + (-sx * 0.075, 0.03, 0.035), ec + (sx * 0.095, 0.035, 0.05), ec + (-sx * 0.07, 0.0, 0.06),
+                 ec + (sx * 0.085, 0.075, -0.08), ec + (-sx * 0.07, 0.03, -0.06)], fur, ["head"])
+        # slit eye in the shadow under it
+        u = _unit((1, -0.35 * sx, 0)); v = _unit(np.cross((sx * 0.4, 0, 1), u))
+        H.hull(slab(ec + (0, -0.012, 0.02), u, v, 0.034, 0.014, _unit((sx * 0.4, 0, 1)), 0.02, 6), C.HAIR_BLACK, ["head"])
 
-    # muzzle: a broad flat plate in a lighter blue, rounded edges
-    mz = np.array((0, 0.63, 0.86))
+    # --- muzzle: an angular trapezoid block, narrower on top, sunk nostrils with a rim above
     rings, cs = [], []
-    for dz, hw, up, dn, dy in ((-0.16, 0.17, 0.11, 0.1, 0.02), (-0.08, 0.2, 0.115, 0.115, 0.0), (0.0, 0.212, 0.115, 0.12, -0.005),
-                               (0.05, 0.208, 0.112, 0.117, -0.008), (0.078, 0.19, 0.1, 0.105, -0.008), (0.09, 0.165, 0.085, 0.09, -0.008)):
+    for dz, hw, up, dn, dy in ((-0.16, 0.17, 0.115, 0.1, 0.02), (-0.06, 0.205, 0.12, 0.12, 0.0), (0.03, 0.215, 0.118, 0.125, -0.005),
+                               (0.075, 0.2, 0.108, 0.115, -0.008), (0.095, 0.175, 0.095, 0.1, -0.008)):
         c = mz + (0, dy, dz); ring = []
-        for j in range(16):
-            a = TAU * j / 16
+        for j in range(8):
+            a = TAU * (j + 0.5) / 8
             ca, sa = math.cos(a), math.sin(a)
-            ring.append(c + (hw * math.copysign(abs(ca) ** (2 / 3.4), ca), (up if sa > 0 else dn) * math.copysign(abs(sa) ** (2 / 3.4), sa), 0))
+            wtop = hw * (0.82 if sa > 0 else 1.0)
+            ring.append(c + (wtop * math.copysign(abs(ca) ** 0.5, ca), (up if sa > 0 else dn) * math.copysign(abs(sa) ** 0.5, sa), 0))
         rings.append(ring); cs.append(c)
     H.grid(np.array(rings), PERI, ["head"], centers=np.array(cs), cap0=True, cap1=False)
-    H.hull(list(rings[-1]) + list(rings[-2]) + [cs[-1] + (0, 0, 0.006)], PERI, ["head"])   # flat front plate
-    S.hull(_bevel_box(mz + (0, 0.15, -0.07), 0.085, 0.07, 0.07, 0.035) + [mz + (0, 0.25, -0.12)], PERI, ["head"])
+    H.hull(list(rings[-1]) + list(rings[-2]) + [cs[-1] + (0, 0, 0.004)], PERI, ["head"])
+    H.hull(_bevel_box(mz + (0, 0.12, -0.08), 0.085, 0.05, 0.07, 0.02) + [mz + (0, 0.19, -0.13)], PERI, ["head"])
     for sx in (-1, 1):
-        nc = mz + (sx * 0.075, 0.01, 0.092)
-        ang = 0.45
-        H.hull(slab(nc, (math.cos(ang) * sx, math.sin(ang), 0), (-math.sin(ang) * sx, math.cos(ang), 0), 0.05, 0.022, (sx * 0.1, 0, 1), 0.016, 6), C.HAIR_BLACK, ["head"])
-        ec = hc + (sx * 0.12, -0.02, 0.2)
-        eye(H, ec, 0.036, (sx * 0.5, 0.05, 1), ["head"], shine=False)
-        # heavy brow: a white wedge sloping down to the nose
-        P.hull([ec + (sx * 0.075, 0.07, -0.02), ec + (-sx * 0.07, 0.035, 0.02), ec + (sx * 0.08, 0.02, 0.035), ec + (-sx * 0.065, -0.004, 0.05),
-                ec + (sx * 0.07, 0.06, -0.06), ec + (-sx * 0.065, 0.03, -0.05)], WHITE, ["head"])
+        nc = mz + (sx * 0.08, 0.005, 0.1)
+        ang = 0.4
+        uu = (math.cos(ang) * sx, math.sin(ang), 0); vv = (-math.sin(ang) * sx, math.cos(ang), 0)
+        H.hull(slab(nc, uu, vv, 0.055, 0.026, (sx * 0.1, 0, 1), 0.012, 4), C.HAIR_BLACK, ["head"])
+        H.hull(slab(nc + np.array(vv) * 0.032 + (0, 0, 0.004), uu, vv, 0.06, 0.012, (sx * 0.1, 0.3, 1), 0.02, 4), PERI, ["head"])
 
-    # beard: a solid white V of pointed wedges, the middle one longest
-    for x, tip_y, w_ in ((-0.15, 0.42, 0.08), (-0.075, 0.33, 0.085), (0.0, 0.24, 0.1), (0.075, 0.33, 0.085), (0.15, 0.42, 0.08)):
-        top = mz + (x, -0.1, -0.03)
-        tip = np.array((x * 1.15, tip_y, top[2] + 0.02))
-        P.hull([top + (-w_, 0.03, 0.0), top + (w_, 0.03, 0.0), top + (0, 0.03, -0.08), top + (-w_ * 0.8, -0.05, 0.03), top + (w_ * 0.8, -0.05, 0.03),
-                tip, (top + tip) / 2 + (0, 0, 0.035)], fur, ["head"])
-
-    # --- horns: flattened crescents, set level at the brow, sweeping wide then up and in
+    # --- horns: thick, chunky crescents, tips turning in
     for sx in (-1, 1):
-        pts = [(sx * 0.17, 0.87, 0.62), (sx * 0.38, 0.85, 0.62), (sx * 0.58, 0.88, 0.6), (sx * 0.72, 0.99, 0.58),
-               (sx * 0.74, 1.14, 0.56), (sx * 0.67, 1.27, 0.55), (sx * 0.57, 1.33, 0.55)]
-        G, Cc = chain_rings(pts, [(0, 0.12, 0.085), (1, 0.118, 0.083), (2, 0.105, 0.075), (3, 0.085, 0.062), (4, 0.062, 0.046), (5, 0.034, 0.026), (6, 0.006, 0.006)], 7, front=(0, 0, 1))
-        S.grid(G, BLUE, ["head"], centers=Cc, cap0=True, cap1=True)
-        hp = np.array((sx * 0.37, 0.85, 0.62))
-        # strap: a wide band round the horn, hanging straight down to a thick ring
-        wrap = lathe([(0.126, -0.05), (0.132, 0.0), (0.126, 0.05)], 10, STRAP)
+        pts = [(sx * 0.16, 0.88, 0.62), (sx * 0.35, 0.85, 0.62), (sx * 0.51, 0.89, 0.6), (sx * 0.6, 1.01, 0.58),
+               (sx * 0.59, 1.15, 0.56), (sx * 0.51, 1.26, 0.56), (sx * 0.41, 1.31, 0.57)]
+        G, Cc = chain_rings(pts, [(0, 0.135, 0.1), (1, 0.13, 0.098), (2, 0.12, 0.09), (3, 0.104, 0.08), (4, 0.083, 0.064), (5, 0.052, 0.042), (6, 0.008, 0.008)], 7, front=(0, 0, 1))
+        H.grid(G, BLUE, ["head"], centers=Cc, cap0=True, cap1=True)
+        hp = np.array((sx * 0.33, 0.85, 0.62))
+        wrap = lathe([(0.138, -0.05), (0.145, 0.0), (0.138, 0.05)], 10, STRAP)
         S.mesh(wrap.rot("z", 90).move(*hp), ["head"])
-        S.hull([hp + (dx, -0.09, dz) for dx in (-0.024, 0.024) for dz in (-0.05, 0.05)] +
-               [hp + (dx, -0.2, dz) for dx in (-0.024, 0.024) for dz in (-0.05, 0.05)], STRAP, ["head"])
-        ring = lathe([(0.055 + 0.02 * math.cos(t), 0.02 * math.sin(t)) for t in np.linspace(-math.pi, math.pi, 7)][::-1], 12, STRAP)
+        S.hull([hp + (dx, -0.1, dz) for dx in (-0.026, 0.026) for dz in (-0.052, 0.052)] +
+               [hp + (dx, -0.22, dz) for dx in (-0.026, 0.026) for dz in (-0.052, 0.052)], STRAP, ["head"])
+        ring = lathe([(0.06 + 0.022 * math.cos(t), 0.022 * math.sin(t)) for t in np.linspace(-math.pi, math.pi, 7)][::-1], 12, STRAP)
         if ring.volume() < 0:
             ring.f = ring.f[:, ::-1]
-        S.mesh(ring.rot("z", 90).move(*(hp + (0, -0.24, 0))), ["head"])
-        # cowbell: a truncated cone with a flat top, wide open mouth, dark inside
-        bt = hp + (0, -0.28, 0.04)
-        prof = [(0.0, -0.3), (0.15, -0.31), (0.19, -0.335), (0.205, -0.33), (0.2, -0.3), (0.17, -0.18), (0.138, -0.04), (0.12, 0.0), (0.0, 0.0)]
-        bell = lathe(prof, 16, GOLD)
+        S.mesh(ring.rot("z", 90).move(*(hp + (0, -0.265, 0))), ["head"])
+        # big cowbell: truncated cone, rolled lip, dark mouth, deep key-pattern relief on the front
+        k = 1.0
+        bt = hp + (sx * 0.02, -0.29, 0.05)
+        prof = [(0.0, -0.3), (0.152, -0.31), (0.19, -0.33), (0.213, -0.335), (0.222, -0.318), (0.205, -0.3), (0.172, -0.18), (0.14, -0.04), (0.12, 0.0), (0.0, 0.0)]
+        prof = [(r * k, y * k) for r, y in prof]
+        bell = lathe(prof, 18, GOLD)
         if bell.volume() < 0:
             bell.f = bell.f[:, ::-1]
-        bell = bell.paint(lambda nn, cen: C.TRIM_DARK if cen[1] < -0.302 and math.hypot(cen[0], cen[2]) < 0.185 else None)
+        bell = bell.paint(lambda nn, cen: C.TRIM_DARK if cen[1] < -0.302 * k and math.hypot(cen[0], cen[2]) < 0.19 * k else None)
         S.mesh(bell.move(*bt), ["head"])
-        band = lathe([(0.196, -0.29), (0.2, -0.275), (0.196, -0.26)], 16, GOLD2)
+        band = lathe([(0.2 * k, -0.288 * k), (0.206 * k, -0.274 * k), (0.2 * k, -0.26 * k)], 18, GOLD2)
         S.mesh(band.move(*bt), ["head"])
-        # embossed key-pattern panel facing out and forward
-        a_ = math.atan2(0.75, sx * 0.65)
+        a_ = math.atan2(0.8, sx * 0.6)
         rad = np.array((math.cos(a_), 0, math.sin(a_))); tan = np.array((-math.sin(a_), 0, math.cos(a_))); up_ = np.array((0, 1.0, 0))
-        def plate(u0, u1, v0, v1, d=0.012):
-            ym = -0.16
-            r0 = 0.158 + 0.03 * (-(ym + (v0 + v1) / 2) - 0.16) / 0.14
-            c = bt + rad * r0 + up_ * ym
-            S.hull([c + tan * u + up_ * v + rad * dd for u in (u0, u1) for v in (v0, v1) for dd in (-0.01, d)], GOLD2, ["head"])
-        for u0, u1, v0, v1 in ((-0.07, 0.07, 0.055, 0.07), (-0.07, 0.07, -0.07, -0.055), (-0.07, -0.055, -0.07, 0.07), (0.055, 0.07, -0.07, 0.07),
-                               (-0.035, 0.035, 0.02, 0.032), (0.023, 0.035, -0.035, 0.032), (-0.035, 0.0, -0.035, -0.023), (-0.035, -0.023, -0.035, 0.02)):
-            plate(u0, u1, v0, v1)
-        # clapper: a fat turquoise capsule hanging out of the mouth
-        S.mesh(icosphere(0.065, 1, STRAP).scale(1, 1.55, 1).move(*(bt + (0, -0.39, 0))), ["head"])
-        S.hull([bt + (dx, y, dz) for dx in (-0.014, 0.014) for dz in (-0.014, 0.014) for y in (-0.06, -0.33)], STRAP, ["head"])
 
-    # --- stubby legs, fur skirts and big hooves
+        def plate(u0, u1, v0, v1, d=0.022, col=GOLD2):
+            ym = -0.16 * k + (v0 + v1) / 2
+            r0 = (0.155 + 0.035 * ((0.16 * k - (v0 + v1) / 2 * 0) / (0.3 * k)) ) * k
+            c = bt + rad * (float(np.interp(ym, [-0.3 * k, -0.04 * k], [0.205 * k, 0.14 * k])) - 0.006) + up_ * (-0.16 * k)
+            S.hull([c + tan * u + up_ * v + rad * dd for u in (u0, u1) for v in (v0, v1) for dd in (-0.01, d)], col, ["head"])
+        P2 = 0.085
+        for u0, u1, v0, v1 in ((-P2, P2, P2 - 0.02, P2), (-P2, P2, -P2, -P2 + 0.02), (-P2, -P2 + 0.02, -P2, P2), (P2 - 0.02, P2, -P2, P2),
+                               (-0.048, 0.048, 0.034, 0.05), (0.032, 0.048, -0.048, 0.05), (-0.048, 0.0, -0.048, -0.032), (-0.048, -0.032, -0.048, 0.034),
+                               (-0.016, 0.0, -0.016, 0.034)):
+            plate(u0, u1, v0, v1)
+        S.mesh(icosphere(0.062, 1, STRAP).scale(1, 1.5, 1).move(*(bt + (0, -0.37, 0))), ["head"])
+        S.hull([bt + (dx, y, dz) for dx in (-0.016, 0.016) for dz in (-0.016, 0.016) for y in (-0.06, -0.32)], STRAP, ["head"])
+
+    # --- stubby legs, fur skirts down to the hooves, cloven hooves
     for sd in QUAD_LEGS:
         lb = [f"leg_{sd}", f"leg_{sd}_lo"]
         G, Cc = chain_rings([tops[sd], lows[sd], feet[sd] + (0, 0.1, 0)], [(0, 0.1, 0.1), (1, 0.09, 0.09), (2, 0.085, 0.085)], 8, front=(0, 0, 1))
-        P.grid(G, SHADE, lb, centers=Cc, cap0=True, cap1=True)
+        LF.grid(G, fur, lb, centers=Cc, cap0=True, cap1=True)
         cx, cz = tops[sd][0], tops[sd][2]
         Go, Gi = [], []
-        for k, (y, r) in enumerate(((0.46, 0.13), (0.36, 0.14), (0.26, 0.15), (0.17, 0.155))):
+        for k_, (y, r) in enumerate(((0.46, 0.13), (0.36, 0.14), (0.26, 0.15), (0.17, 0.158))):
             ro, ri = [], []
-            for j in range(10):
-                a_ = TAU * j / 10
+            for j in range(8):
+                a_ = TAU * j / 8
                 d = np.array((math.cos(a_), 0, math.sin(a_)))
-                tooth = k == 3 and j % 2 == 0
-                yy = y - (0.07 if tooth else 0.0) + (0.012 if j % 2 else 0.0) * (k < 3)
-                rr = r + (0.02 if tooth else 0.0) + (0.012 if j % 2 else 0.0)
-                ro.append(np.array((cx, yy, cz)) + d * rr); ri.append(np.array((cx, yy, cz)) + d * (rr - (0.012 if tooth else 0.04)))
+                tooth = k_ == 3 and j % 2 == 0
+                yy = y - (0.08 if tooth else 0.0) + (0.012 if j % 2 else 0.0) * (k_ < 3)
+                rr = r + (0.025 if tooth else 0.0) + (0.014 if j % 2 else 0.0)
+                ro.append(np.array((cx, yy, cz)) + d * rr); ri.append(np.array((cx, yy, cz)) + d * (rr - (0.012 if tooth else 0.045)))
             Go.append(ro); Gi.append(ri)
-        LF.solid(np.array(Go), np.array(Gi), fur, lb, closed=True, rim_color=SHADE)
+        LF.solid(np.array(Go), np.array(Gi), fur, lb, closed=True)
         f = feet[sd]
         for tx in (-1, 1):
-            c = f + (tx * 0.055, 0.0, 0.02)
-            S.hull([c + (dx, 0.0, dz) for dx in (-0.06, 0.06) for dz in (-0.1, 0.11)] + [c + (tx * 0.012 + dx, 0.0, 0.135) for dx in (-0.03, 0.03)] +
+            c = f + (tx * 0.057, 0.0, 0.02)
+            H.hull([c + (dx, 0.0, dz) for dx in (-0.062, 0.062) for dz in (-0.1, 0.11)] + [c + (tx * 0.014 + dx, 0.0, 0.14) for dx in (-0.03, 0.03)] +
                    [c + (dx, 0.15, dz) for dx in (-0.045, 0.045) for dz in (-0.08, 0.07)], BLUE, [f"leg_{sd}_lo"])
 
     # --- tail tuft
-    tb = np.array((0, 0.92, -0.62))
-    for x in (-0.05, 0.05, 0.0):
-        _lock(P, tb + (x, 0, 0), (x, 0.3, -1), np.array((x, -1.0, -0.45)), 0.36, 0.12, fur, ["tail"], rng)
-    # --- melt the fur pieces into one mass and thin it out (Blender remesh + decimate)
+    tb = np.array((0, 0.9, -0.62))
+    for x in (-0.06, 0.06, 0.0):
+        b0 = tb + (x, 0, 0)
+        P.hull([b0 + (dx, dy, 0) for dx in (-0.06, 0.06) for dy in (-0.05, 0.05)] + [b0 + (x, -0.42, -0.18), b0 + (0, -0.2, -0.12)], fur, ["tail"])
+
+    # --- melt each fur group into one mass, thin it to big flat shards, then paint values
     legs_all = [f"leg_{sd}" for sd in QUAD_LEGS] + [f"leg_{sd}_lo" for sd in QUAD_LEGS]
-    for name, budget, bones in (("fur", 4200, ["body", "neck", "head", "tail"] + [f"leg_{sd}" for sd in QUAD_LEGS]), ("legfur", 900, legs_all)):
-        out = fuse(R.parts[name].mesh_only(), voxel=0.018, tris=budget)
+    groups = (("fur", 2600, ["body", "neck", "tail"] + [f"leg_{sd}" for sd in QUAD_LEGS], (MID, MID, DARK)),
+              ("facefur", 1500, ["head", "neck"], (WHITE, WHITE, MID)),
+              ("legfur", 700, legs_all, (MID, DARK, DARK)))
+    for name, budget, bones, (top_c, side_c, low_c) in groups:
+        out = fuse(R.parts[name].mesh_only(), voxel=0.012, tris=budget, planar=math.radians(7))
         if out is None:
             continue
         V, F = out
         t = V[F]
         nrm = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
         ny = nrm[:, 1] / (np.linalg.norm(nrm, axis=1) + 1e-12)
-        col = np.where(ny < -0.55, SHADE, WHITE)
+        col = np.where(ny > 0.45, top_c, np.where(ny < -0.35, low_c, side_c))
+        if name == "fur":           # the crest of the back catches the light
+            col = np.where((ny > 0.75) & (t.mean(1)[:, 1] > 1.0), WHITE, col)
         NP = Part(R.skel)
         NP.mesh(Mesh(V, F, col), bones, window=0.08)
         R.parts[name] = NP

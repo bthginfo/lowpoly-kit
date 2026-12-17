@@ -116,7 +116,8 @@ def write_glb(path, parts, name, extras, colorway="summer", rig=None):
         pj_in = rig.get("part_joints") or [rig.get("face_joint")] + [None] * (len(parts) - 1)
     skin_in = (rig or {}).get("part_skin") or [None] * len(parts)
     soft_in = (rig or {}).get("part_soft") or [0] * len(parts)
-    clean, cjoints, csoft = [], [], []
+    tex_in = (rig or {}).get("part_tex") or [0] * len(parts)
+    clean, cjoints, csoft, ctex = [], [], [], []
     for pi, (m, k) in enumerate(parts):
         fj = None
         if len(m.f):
@@ -133,6 +134,7 @@ def write_glb(path, parts, name, extras, colorway="summer", rig=None):
             m = type(m)(m.v, m.f[keep], m.c[keep])
         if len(m.f):
             clean.append((m, k)); cjoints.append(fj); csoft.append(soft_in[pi] if pi < len(soft_in) else 0)
+            ctex.append(tex_in[pi] if pi < len(tex_in) else 0)
     parts = clean
     kinds = []
     for _, k in parts:
@@ -158,6 +160,7 @@ def write_glb(path, parts, name, extras, colorway="summer", rig=None):
         accessors.append(a); return len(accessors) - 1
 
     solid_prims, water_prims, tris_total = [], [], 0
+    hero_tex, hero_prims = [], []
     from .bake import ao as _ao
     solid_idx = [i for i, (_, k) in enumerate(parts) if k != "water"]
     ao_vals = dict(zip(solid_idx, _ao([parts[i][0] for i in solid_idx])))
@@ -168,6 +171,14 @@ def write_glb(path, parts, name, extras, colorway="summer", rig=None):
         if csoft[pi_]:
             nrm = _soft_normals(mesh, 30.0 if csoft[pi_] == 2 else 75.0).astype(np.float32)
         uv = np.repeat(np.array([palette.uv(c) for c in mesh.c], np.float32), 3, axis=0)
+        hero = None
+        if ctex[pi_]:                    # painted texture of its own (lpk/texbake.py)
+            from . import texbake
+            uvp = texbake.unwrap(mesh.v, mesh.f)
+            if uvp is not None:
+                uv = np.stack([uvp[:, 0], 1.0 - uvp[:, 1]], 1).astype(np.float32)   # glTF: v from the top
+                hero_tex.append(texbake.bake(mesh.v, mesh.f, mesh.c, uvp, size=int(ctex[pi_]), colorway=colorway))
+                hero = len(hero_tex) - 1
         n = len(pos)
         idx = np.arange(n, dtype=np.uint16 if n < 65536 else np.uint32)
         prim = {"attributes": {"POSITION": acc(pos, 5126, "VEC3", 34962, minmax=True),
@@ -175,6 +186,8 @@ def write_glb(path, parts, name, extras, colorway="summer", rig=None):
                                "TEXCOORD_0": acc(uv, 5126, "VEC2", 34962)},
                 "indices": acc(idx, 5123 if idx.dtype == np.uint16 else 5125, "SCALAR", 34963),
                 "material": kinds.index(kind)}
+        if hero is not None:
+            hero_prims.append((prim, hero))
         if pi_ in ao_vals and not __import__("os").environ.get("LPK_NOAO"):
             a = ao_vals[pi_][mesh.f].reshape(-1)
             if csoft[pi_] == 2:          # fur is all crevices: keep it bright, shade only the deep pockets
@@ -243,6 +256,16 @@ def write_glb(path, parts, name, extras, colorway="summer", rig=None):
         else:
             raise ValueError(k)
         materials.append(m)
+    for hi, (base_png, mr_png) in enumerate(hero_tex):
+        images.append({"bufferView": add_view(base_png), "mimeType": "image/png", "name": f"painted_{hi}"})
+        textures.append({"sampler": 1, "source": len(images) - 1})
+        images.append({"bufferView": add_view(mr_png), "mimeType": "image/png", "name": f"painted_{hi}_surface"})
+        textures.append({"sampler": 1, "source": len(images) - 1})
+        materials.append({"name": f"painted_{hi}", "pbrMetallicRoughness": {
+            "baseColorTexture": {"index": len(textures) - 2}, "metallicRoughnessTexture": {"index": len(textures) - 1},
+            "metallicFactor": 1.0, "roughnessFactor": 1.0}})
+    for prim, hi in hero_prims:
+        prim["material"] = len(materials) - len(hero_tex) + hi
 
     meshes, nodes = [], [{"name": name, "extras": extras}]
     water_node = None
@@ -325,7 +348,8 @@ def write_glb(path, parts, name, extras, colorway="summer", rig=None):
         "nodes": nodes,
         "meshes": meshes,
         "materials": materials, "textures": textures, "images": images,
-        "samplers": [{"magFilter": 9728, "minFilter": 9728, "wrapS": 33071, "wrapT": 33071}],
+        "samplers": [{"magFilter": 9728, "minFilter": 9728, "wrapS": 33071, "wrapT": 33071},
+                     {"magFilter": 9729, "minFilter": 9987, "wrapS": 33071, "wrapT": 33071}],
         "accessors": accessors, "bufferViews": views,
         "buffers": [{"byteLength": len(buf)}],
     }

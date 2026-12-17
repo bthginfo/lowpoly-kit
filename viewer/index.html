@@ -83,6 +83,8 @@ scene.background = new THREE.Color('#dfe7f0');
 // soft image-based light: gives glossy parts (gold, horns) their highlights and fills shadows
 scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
 scene.environmentIntensity = 0.3;
+// cool fill from the opposite side: shadows read blue instead of grey (painted look)
+const fill = new THREE.DirectionalLight('#a9bfff', 0.55); fill.position.set(-10, 6, -8); scene.add(fill);
 scene.fog = new THREE.Fog('#dfe7f0', 50, 110);
 const camera = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 0.1, 300);
 const controls = new OrbitControls(camera, renderer.domElement);

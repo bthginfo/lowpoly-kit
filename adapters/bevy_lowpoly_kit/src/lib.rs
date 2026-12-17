@@ -356,6 +356,9 @@ fn collect_materials(
     for e in children.iter_descendants(root) {
         let Ok((mut m, name)) = mats.get_mut(e) else { continue };
         let name = name.map(|n| n.0.as_str()).unwrap_or("palette");
+        if name.starts_with("painted_") {
+            continue; // hero parts keep their own painted texture
+        }
         let (role, biome) = match name {
             "water" => (Role::Liquid, asset.biome.clone()),
             n if n.starts_with("season_") => (Role::Season(n.to_string()), asset.biome.clone()),

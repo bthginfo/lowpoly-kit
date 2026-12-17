@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use bevy::app::ScheduleRunnerPlugin;
 use bevy::prelude::*;
+use bevy::gltf::GltfMaterialName;
 use bevy_lowpoly_kit::*;
 
 #[derive(Resource, Default)]
@@ -43,7 +44,7 @@ fn run_check(
     server: Res<AssetServer>,
     materials: Res<Assets<StandardMaterial>>,
     assets: Query<(&KitAsset, Option<&ColliderInfo>, Has<KitReady>)>,
-    mats: Query<&MeshMaterial3d<StandardMaterial>>,
+    mats: Query<(&MeshMaterial3d<StandardMaterial>, Option<&GltfMaterialName>)>,
     mut colorway: ResMut<Colorway>,
     rigged: Query<(&KitAsset, Option<&KitPlayer>), With<KitRig>>,
     players: Query<&AnimationPlayer>,
@@ -75,7 +76,9 @@ fn run_check(
 
     let palette_paths = || -> Vec<String> {
         mats.iter()
-            .filter_map(|m| palette_of(&materials, m.0.id()))
+            // painted hero materials keep their own texture on purpose
+            .filter(|(_, n)| !n.is_some_and(|n| n.0.starts_with("painted_")))
+            .filter_map(|(m, _)| palette_of(&materials, m.0.id()))
             .filter_map(|h| server.get_path(h.id()).map(|p| p.to_string()))
             .collect()
     };
