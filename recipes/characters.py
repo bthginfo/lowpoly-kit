@@ -236,7 +236,7 @@ QUADS = {
                ear_size=1.0, tail="stub", tail_tip=C.FLOWER_WHITE, nose=C.SKIN_LIGHT, leg_r=0.022, haunch=3.0, speed=1.4), ["forest", "wild"]),
     "boar": ("Wildschwein", dict(L=0.95, leg=0.3, bh=0.45, bw=0.4, neck=0.08, neck_a=10, hr=0.17, ml=0.13, pitch=20, color=C.SOIL_DARK, color2=C.SOIL_DARK, mane=C.TRIM_DARK,
              ears="point", ear_size=0.6, horns="tusk", tail="thin", tail_len=0.2, muzzle_r=0.075, snout=1.0, nose=C.SKIN_MID, leg_r=0.04, hoof=C.TRIM_DARK), ["forest", "wild", "enemy"]),
-    "yak": ("Yak", dict(L=1.3, leg=0.42, bh=0.72, bw=0.66, neck=0.16, neck_a=12, hr=0.17, ml=0.1, pitch=30, color=C.FLOWER_WHITE, color2=C.FLOWER_WHITE,
+    "yak": ("Yak", dict(hero="yak", L=1.3, leg=0.42, bh=0.72, bw=0.66, neck=0.16, neck_a=12, hr=0.17, ml=0.1, pitch=30, color=C.FLOWER_WHITE, color2=C.FLOWER_WHITE,
             shag=((C.FLOWER_WHITE, C.FLOWER_WHITE, C.STONE_LIGHT), 0.26), ears="side", ear_size=0.8, horns="yak", horn_color=C.ACCENT_DARK,
             bells=(C.FLOWER_YELLOW, C.ACCENT), head_color=C.FLOWER_WHITE, nose=C.ACCENT_DARK, nose_len=0.9, muzzle_r=0.13, snout=1.05, tail="hair", tail_color=C.FLOWER_WHITE,
             tail_len=0.5, leg_r=0.085, hoof=C.ACCENT_DARK, sock=C.ACCENT_DARK, haunch=1.5, speed=0.7), ["mountain", "snow", "mount"]),
@@ -249,7 +249,7 @@ for _qid, (_name, _o, _tags) in QUADS.items():
         @asset(f"animal_{qid}", "animal", ["animal"] + tags, [{"seed": 6000 + sum(map(ord, qid)), "suffix": ""}], name=name)
         def fn(rng):
             clips = K.quad_clips(o)
-            return _figure(CR.quadruped(o, rng), clips, {"rig": "quadruped", "role": "animal", "height": round(o["leg"] + o["bh"] + o.get("neck", 0) * 0.7, 2)})
+            return _figure((CR.yak if o.get("hero") == "yak" else CR.quadruped)(o, rng), clips, {"rig": "quadruped", "role": "animal", "height": round(o["leg"] + o["bh"] + o.get("neck", 0) * 0.7, 2)})
     _mk()
 
 BIRDS = {
