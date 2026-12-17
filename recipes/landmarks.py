@@ -11,6 +11,8 @@ from lpk import building as B
 from lpk.walls import slab, prism, arch_poly, beam, stone_row
 from lpk.walls_world import pole, paper_lantern, lattice, fill, arch_band, _column, amphora
 from lpk.building import _rod
+from lpk.walls import plank_door
+from lpk import facade as F
 
 
 def _lm(parts, fp, style, detail=None, collider="aabb"):
@@ -424,53 +426,119 @@ def windmill(rng):
 
 @asset("chapel", "landmark", ["landmark", "europe", "church"], [{"seed": 1131, "suffix": ""}], name="Kapelle")
 def chapel(rng):
+    """Village chapel: coursed ashlar, stepped buttresses, lancet windows with leaded glass,
+    slate roof laid slate by slate, rose window in the west gable, bell tower with louvred
+    belfry, clock, corner pinnacles and an octagonal broach spire with lucarnes."""
     parts = []
-    W, L, H = 1.8, 2.8, 3.6
-    parts.append(slab(-W, W, 0, H, -L, L - 1.0, C.WALL))                                 # nave
-    parts.append(slab(-W - 0.08, W + 0.08, 0, 0.5, -L - 0.08, L - 0.92, C.PLINTH))
-    for z in np.linspace(-L + 0.7, L - 1.8, 3):                                          # arched windows
-        for sx in (-1, 1):
-            w = (z - 0.25, z + 0.25, 1.4, 2.6, True)
-            win = prism([(w[0], w[2]), (w[1], w[2])] + arch_poly(w[0], w[1], w[3], 8)[::-1], -0.03, 0.03, C.GLASS)
-            parts.append(win.rot("y", 90 * sx).move(sx * (W + 0.0), 0, 0))
-    for sx in (-1, 1):                                                                    # buttresses
-        for z in np.linspace(-L, L - 1.0, 4):
-            parts.append(slab(sx * W - 0.15, sx * W + 0.15, 0, 2.6, z - 0.15, z + 0.15, C.PLINTH).move(sx * 0.12, 0, 0))
-    rise = 2.2                                                                            # steep roof
-    for sx in (-1, 1):
-        V = [(0, H + rise, -L - 0.2), (0, H + rise, L - 0.9), (sx * (W + 0.35), H - 0.25, L - 0.9), (sx * (W + 0.35), H - 0.25, -L - 0.2)]
-        roof = Mesh(V + [(p[0], p[1] - 0.14, p[2]) for p in V], [(0, 1, 2), (0, 2, 3), (4, 6, 5), (4, 7, 6), (3, 2, 6), (3, 6, 7)], [C.ROOF] * 6)
-        if sx < 0:
-            roof.f = roof.f[:, ::-1]
-        parts.append(roof)
-        for k in range(7):
-            yy = H - 0.2 + k * rise / 7
-            xx = sx * (W + 0.35) * (1 - k / 7)
-            parts.append(_rod(np.array([xx, yy + 0.02, -L - 0.2]), np.array([xx, yy + 0.02, L - 0.9]), 0.03, C.ROOF_DARK, 4))
-    parts.append(prism([(-W, H), (W, H), (0, H + rise - 0.1)], -L - 0.05, -L + 0.1, C.WALL))
-    parts.append(cylinder(0.45, 0.45, 0.06, 12, C.ACCENT).rot("x", 90).move(0, H + 0.7, -L - 0.08))
-    for k in range(6):
-        a = math.pi * k / 3
-        parts.append(_rod(np.array([0, H + 0.7, -L - 0.12]), np.array([math.cos(a) * 0.43, H + 0.7 + math.sin(a) * 0.43, -L - 0.12]), 0.025, C.TRIM, 4))
+    W, H, rise = 1.8, 3.6, 2.2
+    z0, z1 = -2.8, 1.6                                       # nave from west gable to tower
+    t = 0.4
+    # plinth and floor
+    parts.append(slab(-W - 0.1, W + 0.1, 0, 0.45, z0 - 0.1, z1, C.PLINTH))
+    parts += stone_row(-W - 0.1, W + 0.1, 0.0, 0.45, z0 - 0.1, rng, [C.PLINTH, C.STONE, C.STONE_DARK], (0.02, 0.04), 0.35, 0.6)
+    # side walls with three lancets each
+    wz = (-1.9, -0.6, 0.7)
+    for side in (1, -1):
+        ops = [((z - 0.27) * side if side > 0 else -z - 0.27, (z + 0.27) * side if side > 0 else -z + 0.27, 1.25, 2.45, "pointed") for z in wz]
+        lx0, lx1 = (z0, z1) if side > 0 else (-z1, -z0)
+        wall = F.masonry_wall(lx0, lx1, 0.45, H - 0.15, ops, rng, t)
+        parts += F.place(wall, -90 if side > 0 else 90, side * (W - t / 2), 0, 0)
+        for z in (-1.25, 0.05, z0 + 0.15):
+            parts += F.place(F.buttress(3.0, 0.5, 0.34, rng), -90 if side > 0 else 90, side * W, 0, z)
+        # cornice on corbels
+        parts.append(slab(side * W - 0.12 if side > 0 else -W - 0.12, side * W + 0.12 if side > 0 else -W + 0.12, H - 0.15, H, z0 - 0.1, z1, C.TRIM))
+        for z in np.arange(z0 + 0.2, z1, 0.45):
+            parts.append(slab(side * (W + 0.04) - 0.05, side * (W + 0.04) + 0.05, H - 0.3, H - 0.15, z - 0.06, z + 0.06, C.TRIM))
+    # west end: wall with a lancet, gable with rose window and coping
+    west = F.masonry_wall(-W, W, 0.45, H, [(-0.3, 0.3, 1.2, 2.6, "pointed")], rng, t)
+    parts += F.place(west, 0, 0, 0, z0 + t / 2)
+    gz = z0 + t / 2
+    parts.append(prism([(-W, H), (W, H), (0, H + rise - 0.05)], gz - t / 2 + 0.02, gz + t / 2, C.WALL_DARK))
+    y = H
+    while y < H + rise - 0.2:
+        h = 0.36
+        half = W * (1 - (y + h - H) / rise) - 0.05
+        if half > 0.12:
+            for a, b in ((-half, -0.62), (0.62, half)) if H + 0.25 < y + h and y < H + 1.4 else ((-half, half),):
+                if b - a > 0.1:
+                    parts += stone_row(a, b, y, y + h, gz - t / 2, rng, [C.WALL, C.WALL, C.STONE_LIGHT], (0.012, 0.03), 0.4, 0.7, 0.03)
+        y += h
+    parts += F.place(F.tracery_rose(0.5, 0.0, rng), 0, 0, H + 0.82, gz - t / 2 - 0.02)
+    ez = z1 - 0.2                                            # east gable, meets the tower
+    parts.append(prism([(-W, H), (W, H), (0, H + rise - 0.05)], ez - 0.2, ez + 0.2, C.WALL_DARK))
+    y = H
+    while y < H + rise - 0.2:
+        half = W * (1 - (y + 0.36 - H) / rise) - 0.05
+        if half > 0.12:
+            parts += [q.rot("y", 180).move(0, 0, 2 * ez) for q in stone_row(-half, half, y, y + 0.36, ez - 0.2, rng, [C.WALL, C.WALL, C.STONE_LIGHT], (0.012, 0.03), 0.4, 0.7, 0.03)]
+        y += 0.36
+    for sx in (-1, 1):                                       # coping stones up the rakes
+        parts.append(beam(sx * (W + 0.12), H - 0.05, 0.0, H + rise + 0.07, 0.16, 0.5, 0, C.TRIM).move(0, 0, gz))
+    parts.append(slab(-0.03, 0.03, H + rise, H + rise + 0.5, gz - 0.03, gz + 0.03, C.METAL))
+    parts.append(slab(-0.16, 0.16, H + rise + 0.32, H + rise + 0.37, gz - 0.03, gz + 0.03, C.METAL))
+    # slate roof
+    run = W + 0.12
+    for side in (1, -1):
+        plane = F.slate_roof(z1 - z0 + 0.35, run, rise, rng, eave=0.3)
+        parts += F.place(plane, 90 if side > 0 else -90, side * run, H - 0.05, (z0 + z1) / 2 - 0.05)
+    parts.append(_rod(np.array((0, H + rise + 0.02, z0 - 0.15)), np.array((0, H + rise + 0.02, z1)), 0.07, C.ROOF_DARK, 6))
+
     # bell tower at the entrance (+Z)
-    T = 1.1
-    tz = L - 0.2
-    parts.append(slab(-T, T, 0, 6.6, tz - T, tz + T, C.WALL))
-    parts.append(slab(-T - 0.08, T + 0.08, 0, 0.5, tz - T - 0.08, tz + T + 0.08, C.PLINTH))
-    for yy in (3.4, 6.6):
-        parts.append(slab(-T - 0.06, T + 0.06, yy - 0.12, yy, tz - T - 0.06, tz + T + 0.06, C.TRIM))
-    door = (-0.5, 0.5, 0.0, 1.9, True)
-    parts.append(fill(door, tz + T - 0.02, tz + T + 0.03, C.DOOR))
-    parts += arch_band(door, 0.0, 0.12, tz + T + 0.04, 0.05, C.TRIM, seg=10)
-    for face in range(4):                                                                 # belfry openings
-        o = (-0.35, 0.35, 4.8, 5.8, True)
-        m = fill(o, -T - 0.02, -T + 0.05, C.TRIM_DARK).move(0, 0, 0)
-        parts.append(m.rot("y", 90 * face).move(0, 0, tz))
-    parts.append(lathe([(0.12, 0), (0.42, 0.55), (0.0, 0.62)], 8, C.METAL).move(0, 5.0, tz))   # bell
-    parts.append(lathe([(1.45, 0), (0.0, 3.6)], 4, C.ROOF, phase=math.pi / 4).move(0, 6.6, tz))  # spire
-    parts.append(slab(-0.03, 0.03, 10.1, 11.0, -0.03, 0.03, C.FLOWER_YELLOW).move(0, 0, tz))
-    parts.append(slab(-0.2, 0.2, 10.62, 10.68, -0.03, 0.03, C.FLOWER_YELLOW).move(0, 0, tz))
-    parts.append(icosphere(0.09, 1, C.FLOWER_YELLOW).move(0, 10.3, tz))
+    T, TH = 1.1, 6.6
+    tz = z1 + T - 0.1
+    parts.append(slab(-T - 0.1, T + 0.1, 0, 0.45, tz - T - 0.1, tz + T + 0.1, C.PLINTH))
+    portal = (-0.55, 0.55, 0.0, 1.85, "pointed")
+    small = (-0.17, 0.17, 2.75, 3.45, "pointed")
+    bell_o = (-0.38, 0.38, 4.75, 5.55, "pointed")
+    for face, deg in enumerate((180, -90, 0, 90)):
+        ops = [small, bell_o] + ([portal] if face == 0 else [])
+        wall = F.masonry_wall(-T, T, 0.45 if face else 0.0, TH, ops if face != 2 else [bell_o], rng, t, glass=True, louvred=(bell_o,))
+        wall += F.louvre(bell_o, -t / 2 + 0.05)
+        dx = {-90: T - t / 2, 90: -(T - t / 2)}.get(deg, 0.0)
+        dz = tz + (T - t / 2 if deg == 180 else (-(T - t / 2) if deg == 0 else 0.0))
+        parts += F.place(wall, deg, dx, 0, dz)
+    for sx in (-1, 1):
+        for sz in (-1, 1):
+            parts += [q.move(0, 0, tz) for q in F.quoins(TH, rng, sx * T, sz * T)]
+    for yy, d in ((3.25, 0.06), (4.6, 0.06), (TH - 0.12, 0.12)):                        # string courses, cornice
+        parts.append(slab(-T - d, T + d, yy, yy + 0.14, tz - T - d, tz + T + d, C.TRIM))
+    for sx in (-1, 1):                                                                   # corner pinnacles
+        for sz in (-1, 1):
+            pin = lathe([(0.15, 0), (0.15, 0.25), (0.0, 0.85)], 4, C.TRIM, phase=math.pi / 4)
+            parts.append(pin.move(sx * (T - 0.05), TH + 0.02, tz + sz * (T - 0.05)))
+    # portal: doors, stepped archivolts, steps
+    pz = tz + T
+    parts += [d.move(0, 0, pz - 0.05) for d in plank_door(portal, 0.0, double=True)]
+    for k, grow in enumerate((0.1, 0.22)):
+        arc = arch_poly(portal[0] - grow, portal[1] + grow, portal[3], 9, shape="pointed")
+        for i in range(len(arc) - 1):
+            (ax, ay), (bx, by) = arc[i], arc[i + 1]
+            parts.append(beam(ax, ay, bx, by, 0.11, 0.1 + k * 0.06, pz + 0.04 + k * 0.03, C.TRIM).move(0, 0.055, 0))
+        for sx in (-1, 1):
+            parts.append(slab(sx * (0.55 + grow) - 0.055, sx * (0.55 + grow) + 0.055, 0.0, portal[3], pz - 0.02, pz + 0.1 + k * 0.06, C.TRIM))
+    for k in range(3):
+        parts.append(slab(-0.95 + k * 0.08, 0.95 - k * 0.08, -0.1, 0.05 + k * 0.13, pz + 0.55 - k * 0.2, pz + 0.75 - k * 0.2, C.STONE_LIGHT if k % 2 else C.PLINTH))
+    # clock above the small window
+    parts.append(cylinder(0.36, 0.36, 0.05, 16, C.TRIM).rot("x", 90).move(0, 4.05, pz + 0.04))
+    parts.append(cylinder(0.31, 0.31, 0.05, 16, C.CREAM).rot("x", 90).move(0, 4.05, pz + 0.07))
+    for k in range(12):
+        a = 2 * math.pi * k / 12
+        parts.append(slab(-0.012, 0.012, 0.24, 0.29, -0.01, 0.01, C.TRIM_DARK).rot("z", math.degrees(a)).move(0, 4.05, pz + 0.1))
+    parts.append(beam(0, 4.05, 0.0, 4.27, 0.035, 0.02, pz + 0.11, C.TRIM_DARK))
+    parts.append(beam(0, 4.05, 0.15, 4.0, 0.035, 0.02, pz + 0.12, C.TRIM_DARK))
+    # bell inside the belfry
+    parts.append(lathe([(0.0, 0.0), (0.38, 0.0), (0.34, 0.08), (0.22, 0.42), (0.1, 0.55), (0.0, 0.56)], 10, C.METAL).move(0, 4.85, tz))
+    # octagonal broach spire laid in bands, with four lucarnes
+    sp = lathe([(T * 1.12, 0), (T * 0.98, 0.35), (T * 0.62, 1.2), (0.0, 4.0)], 8, C.ROOF, phase=math.pi / 8)
+    sp = sp.paint(lambda n, c: C.ROOF_DARK if (int((c[1]) / 0.32) % 2) else C.ROOF)
+    parts.append(sp.move(0, TH + 0.1, tz))
+    for deg in (0, 90, 180, 270):                                                        # lucarnes
+        luc = [slab(-0.14, 0.14, 0.0, 0.3, 0.45, 0.86, C.ROOF), slab(-0.09, 0.09, 0.04, 0.24, 0.86, 0.875, C.TRIM_DARK),
+               prism([(-0.19, 0.3), (0.19, 0.3), (0.0, 0.52)], 0.42, 0.9, C.ROOF_DARK)]
+        parts += [q.rot("y", deg).move(0, TH + 1.05, tz) for q in luc]
+    parts.append(icosphere(0.09, 1, C.FLOWER_YELLOW).move(0, TH + 4.15, tz))
+    parts.append(slab(-0.03, 0.03, TH + 4.1, TH + 4.95, tz - 0.03, tz + 0.03, C.FLOWER_YELLOW))
+    parts.append(slab(-0.2, 0.2, TH + 4.62, TH + 4.68, tz - 0.03, tz + 0.03, C.FLOWER_YELLOW))
     return _lm(parts, [2, 3], "stone", collider={"shape": "mesh"})
 
 

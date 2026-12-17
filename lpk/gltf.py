@@ -101,7 +101,10 @@ def write_glb(path, parts, name, extras, colorway="summer", rig=None):
         accessors.append(a); return len(accessors) - 1
 
     solid_prims, water_prims, tris_total = [], [], 0
-    for (mesh, kind), fj in zip(parts, cjoints):
+    from .bake import ao as _ao
+    solid_idx = [i for i, (_, k) in enumerate(parts) if k != "water"]
+    ao_vals = dict(zip(solid_idx, _ao([parts[i][0] for i in solid_idx])))
+    for pi_, ((mesh, kind), fj) in enumerate(zip(parts, cjoints)):
         tris = mesh.v[mesh.f].astype(np.float32)
         pos = tris.reshape(-1, 3)
         nrm = np.repeat(mesh.face_normals().astype(np.float32), 3, axis=0)
@@ -113,6 +116,12 @@ def write_glb(path, parts, name, extras, colorway="summer", rig=None):
                                "TEXCOORD_0": acc(uv, 5126, "VEC2", 34962)},
                 "indices": acc(idx, 5123 if idx.dtype == np.uint16 else 5125, "SCALAR", 34963),
                 "material": kinds.index(kind)}
+        if pi_ in ao_vals and not __import__("os").environ.get("LPK_NOAO"):
+            f = ao_vals[pi_][mesh.f].reshape(-1) ** 2.2          # vertex colours are linear
+            col = np.empty((n, 4), np.uint8)
+            col[:, :3] = np.clip(np.round(f * 255), 0, 255).astype(np.uint8)[:, None]
+            col[:, 3] = 255
+            prim["attributes"]["COLOR_0"] = acc(col, 5121, "VEC4", 34962, normalized=True)
         if kind == "water":
             prim["targets"] = [{"POSITION": acc(d, 5126, "VEC3", 34962, minmax=True)} for d in wave_targets(pos)]
             water_prims.append(prim)
