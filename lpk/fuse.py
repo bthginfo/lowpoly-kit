@@ -57,3 +57,51 @@ def fuse(mesh: Mesh, voxel=0.02, tris=4000, smooth=0, planar=0.0):
     if np.einsum("ij,ij->i", t[:, 0], np.cross(t[:, 1], t[:, 2])).sum() < 0:
         F = F[:, ::-1]
     return np.round(V, 6), F
+
+
+def transfer_colors(src: Mesh, V, F, k=6, smooth=2):
+    """Colours for a fused mesh from the pieces it was made of: majority of the k nearest source
+    faces, then a few rounds of neighbour-majority smoothing so region borders are clean lines."""
+    from scipy.spatial import cKDTree
+    sc = src.v[src.f].mean(1)
+    tree = cKDTree(sc)
+    cen = V[F].mean(1)
+    _, idx = tree.query(cen, k=k)
+    cand = np.asarray(src.c)[idx]
+    col = np.array([np.bincount(r).argmax() for r in cand])
+    if smooth:
+        # face adjacency via shared edges
+        e = np.concatenate([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]])
+        fi = np.tile(np.arange(len(F)), 3)
+        e = np.sort(e, axis=1)
+        order = np.lexsort((e[:, 1], e[:, 0]))
+        e, fi = e[order], fi[order]
+        same = np.all(e[1:] == e[:-1], axis=1)
+        a, b = fi[:-1][same], fi[1:][same]
+        nb = [[] for _ in range(len(F))]
+        for x, y in zip(a, b):
+            nb[x].append(y); nb[y].append(x)
+        for _ in range(smooth):
+            new = col.copy()
+            for i, n in enumerate(nb):
+                if len(n) >= 2:
+                    vals = col[n]
+                    m = np.bincount(vals).argmax()
+                    if (vals == m).sum() >= 2 and m != col[i]:
+                        new[i] = m
+            col = new
+    return col
+
+
+def piece_colors(pieces, V, F, fallback):
+    """Colour of each fused face = colour of the last-drawn convex piece that contains a point just
+    under the face; faces no piece contains keep the fallback colour."""
+    t = V[F]
+    n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+    n /= np.linalg.norm(n, axis=1, keepdims=True) + 1e-12
+    P = t.mean(1) - n * 0.006
+    col = np.asarray(fallback).copy()
+    for eq, c in pieces:
+        inside = np.all(P @ eq[:, :3].T + eq[:, 3] <= 1e-4, axis=1)
+        col[inside] = c
+    return col

@@ -114,6 +114,7 @@ class Part:
         self.skel = skel
         self.V, self.F, self.C, self.J, self.W = [], [], [], [], []
         self.n = 0
+        self.pieces = []   # (convex-hull plane equations, colour) in drawing order, for fuse colour transfer
 
     def _verts(self, P, allowed, window):
         P = np.asarray(P, float).reshape(-1, 3)
@@ -129,10 +130,23 @@ class Part:
         self.C.append(np.broadcast_to(np.asarray(c, int), (len(f),)).copy())
 
     # -- surfaces ----------------------------------------------------------
+    def _grid_pieces(self, G, color):
+        if callable(color):
+            return
+        G = np.asarray(G, float)
+        for i in range(len(G) - 1):
+            pts = np.concatenate([G[i], G[i + 1]])
+            try:
+                self.pieces.append((ConvexHull(pts).equations.copy(), color))
+            except Exception:
+                pass
+
     def grid(self, G, color, bones, closed=True, centers=None, window=0.05, cap0=False, cap1=False, flip=None):
         """G (K, N, 3): K rings of N points. Quads between rings, wrapping round if closed.
         color: int, or fn(centroid (m,3), normal (m,3)) -> ints. centers (K,3) orient faces outward.
         cap0 / cap1 close the first / last ring with a fan to its centre."""
+        if closed:
+            self._grid_pieces(G, color)
         G = np.asarray(G, float)
         K, N = G.shape[:2]
         base = self._verts(G.reshape(-1, 3), bones, window)
@@ -224,6 +238,8 @@ class Part:
         """Convex hull of a point cloud: noses, ears, eyes, buckles, hooves."""
         pts = np.asarray(pts, float)
         h = ConvexHull(pts)
+        if not callable(color):
+            self.pieces.append((h.equations.copy(), color))
         f = h.simplices.copy()
         ctr = pts.mean(0)
         t = pts[f]
