@@ -758,41 +758,56 @@ def yak(o, rng):
 
     core = [surf(s, a)[0] - surf(s, a)[1] * 0.05 for s in np.linspace(-0.95, 0.95, 9) for a in np.linspace(0, TAU, 12, endpoint=False)]
     P.hull(core, WHITE, ["body"])
-    rows = np.linspace(0.78, -0.96, 8)
-    for k, s in enumerate(rows):
-        r = math.sqrt(max(1 - s * s, 0.05))
-        m = max(4, int(round(10 * r)))
-        for j in range(m):
-            a = -2.55 + 5.1 * (j + 0.5 * (k % 2)) / m
-            if abs(a) > 2.55:
-                continue
-            q, n = surf(s, a)
-            flow = np.array((0.0, -1.0, -0.3 - 0.5 * max(0.0, -s)))
-            L = 0.38 * (1 + 0.6 * max(0.0, -n[1]) + 0.25 * max(0.0, -s))
-            bones = ["body"]
-            if q[1] < 0.6:
-                near = min(QUAD_LEGS, key=lambda sd: np.linalg.norm(q[[0, 2]] - tops[sd][[0, 2]]))
-                if np.linalg.norm(q[[0, 2]] - tops[near][[0, 2]]) < 0.2:
-                    bones = ["body", f"leg_{near}"]
-            _lock(P, q, n, flow, L, 0.33 * (0.7 + 0.3 * r), fur, bones, rng)
 
-    # spine crest closing the top
-    for z, x in ((0.3, 0.0), (0.12, 0.06), (0.12, -0.06), (-0.08, 0.0), (-0.28, 0.0)):
-        q, n = surf(z / rz, math.atan2(x, 0.4))
-        _lock(P, q + n * 0.03, n, np.array((x * 3, 0.15, -1.0)), 0.34, 0.3, fur, ["body"], rng)
+    def tier(srf, s0, s1, A, off, ns, na, bones, tooth_a=0.34, tooth_s=0.12, front=False, thick=0.045, droop=0.0):
+        """A thick cape of fur draped over a surface: solid, bulging into irregular clumps, its free
+        edges (sides, back, optionally front) cut into chunky uneven teeth."""
+        Go, Gi = [], []
+        bump = rng.uniform(0.0, 0.045, na)
+        bump[::2] *= 0.3
+        for k, sv in enumerate(np.linspace(s1, s0, ns)):
+            ro, ri = [], []
+            for i, av in enumerate(np.linspace(-A, A, na)):
+                side = i in (0, na - 1)
+                aa, ss = av, sv
+                tip = False
+                if side:
+                    big = k % 2 == 0
+                    aa = av + (-1 if i == 0 else 1) * tooth_a * (rng.uniform(0.8, 1.5) if big else 0.2)
+                    tip = big
+                if k == ns - 1:
+                    big = i % 2 == 0
+                    ss = sv - tooth_s * (rng.uniform(0.8, 1.4) if big else 0.2); tip = tip or big
+                if front and k == 0:
+                    big = i % 2 == 0
+                    ss = sv + tooth_s * (rng.uniform(0.8, 1.4) if big else 0.2); tip = tip or big
+                q, n = srf(ss, aa)
+                o = off + bump[i] * (0.6 + 0.4 * math.sin(k * 1.7 + i)) + (0.02 if tip else 0.0)
+                p_ = q + n * o
+                if tip and droop:
+                    p_ = p_ + np.array((0, -droop, 0))
+                ro.append(p_); ri.append(p_ - n * (0.014 if tip else thick))
+            Go.append(ro); Gi.append(ri)
+        P.solid(np.array(Go), np.array(Gi), fur, bones, closed=False, rim_color=SHADE)
 
-    # --- mane round the neck: the head sits sunk in it
-    mc = np.array((0, 0.86, 0.38)); mr = 0.36
-    for k, el in enumerate(np.linspace(1.35, -0.5, 5)):
-        m = 5 + 2 * (k < 3)
-        for j in range(m):
-            a = -2.4 + 4.8 * (j + 0.5 * (k % 2)) / max(m - 1, 1)
-            n = _unit((math.sin(a) * math.cos(el), math.sin(el) + 0.25 * math.cos(a), 0.55 + 0.4 * math.cos(a) * math.cos(el)))
-            if n[1] < -0.6:
-                continue
-            q = mc + n * mr
-            flow = np.array((0.15 * math.sin(a), -1.0, 0.25))
-            _lock(P, q, n, flow, 0.34 + 0.12 * max(0.0, -n[1]), 0.25, fur, ["neck", "body"], rng)
+    for A, off, s0, s1, na in ((2.55, 0.04, -0.9, 0.82, 19), (2.0, 0.075, -0.88, 0.8, 15), (1.45, 0.11, -0.85, 0.76, 11), (0.85, 0.145, -0.8, 0.7, 7)):
+        tier(surf, s0, s1, A, off, 13, na, ["body"], tooth_a=0.45 if A > 2.4 else 0.36, droop=0.04)
+
+    # --- mane: two fur capes over the neck and the back of the head, fringe teeth over the brow
+    mc = np.array((0, 0.9, 0.36)); mrx, mry, mrz = 0.37, 0.32, 0.34
+
+    def msurf(s_, a_):
+        r = math.sqrt(max(1 - s_ * s_, 0))
+        q = mc + (mrx * r * math.sin(a_), mry * r * math.cos(a_), mrz * s_)
+        return q, _unit(((q[0] - mc[0]) / mrx ** 2, (q[1] - mc[1]) / mry ** 2, (q[2] - mc[2]) / mrz ** 2))
+
+    tier(msurf, -0.75, 0.8, 2.3, 0.03, 9, 15, ["neck", "head", "body"], tooth_a=0.42, tooth_s=0.2, front=True, droop=0.05)
+    tier(msurf, -0.6, 0.84, 1.3, 0.075, 9, 13, ["neck", "head"], tooth_a=0.36, tooth_s=0.2, front=True, droop=0.06)
+    # spiky crest on the crown
+    for x, zz, h in ((0.0, 0.42, 0.15), (-0.1, 0.36, 0.11), (0.1, 0.36, 0.11), (0.0, 0.28, 0.13)):
+        base = np.array((x, 1.24, zz))
+        P.hull([base + (dx, 0, dz) for dx in (-0.1, 0.1) for dz in (-0.09, 0.09)] + [base + (x * 0.8, h, -0.07)] +
+               [base + (0, h * 0.45, 0.06)], fur, ["head", "neck"])
 
     # --- head
     hc = np.array((0, 0.8, 0.6))
@@ -826,11 +841,6 @@ def yak(o, rng):
         # cheek tufts
         for dy in (0.0, -0.08):
             _lock(P, hc + (sx * 0.17, -0.06 + dy, 0.06), (sx, 0.0, 0.3), np.array((sx * 0.35, -1, 0.15)), 0.26, 0.15, fur, ["head"], rng)
-    # forelock and crest
-    for x in (-0.12, -0.04, 0.04, 0.12):
-        _lock(P, hc + (x, 0.18, 0.0), (x * 2, 1, 0.5), np.array((x * 1.5, 0.1, 1.0)), 0.15, 0.16, fur, ["head"], rng)
-    for x, zz in ((0.0, -0.04), (-0.07, -0.09), (0.07, -0.09), (0.0, -0.14)):
-        _lock(P, hc + (x, 0.2, zz), (x, 1, -0.2), np.array((x * 2.5, 1.0, -0.35)), 0.36, 0.17, fur, ["head"], rng)
     # beard
     for x, L in ((-0.13, 0.3), (-0.065, 0.42), (0.0, 0.5), (0.065, 0.42), (0.13, 0.3)):
         _lock(P, mz + (x, -0.07, -0.04), (x * 2, -0.3, 1), np.array((x * 0.8, -1.0, 0.12)), L, 0.15, fur, ["head"], rng)
@@ -879,12 +889,19 @@ def yak(o, rng):
         lb = [f"leg_{sd}", f"leg_{sd}_lo"]
         G, Cc = chain_rings([tops[sd], lows[sd], feet[sd] + (0, 0.1, 0)], [(0, 0.1, 0.1), (1, 0.09, 0.09), (2, 0.085, 0.085)], 8, front=(0, 0, 1))
         P.grid(G, SHADE, lb, centers=Cc, cap0=True, cap1=True)
-        for h, L in ((0.33, 0.22),):
-            for j in range(6):
-                a = TAU * (j + 0.25) / 6
-                n = np.array((math.sin(a), 0.25, math.cos(a)))
-                q = np.array((tops[sd][0], h, tops[sd][2])) + _unit(n) * 0.085
-                _lock(P, q, n, np.array((0, -1.0, 0)), L, 0.15, fur, lb, rng)
+        cx, cz = tops[sd][0], tops[sd][2]
+        Go, Gi = [], []
+        for k, (y, r) in enumerate(((0.46, 0.13), (0.38, 0.14), (0.29, 0.148), (0.21, 0.15))):
+            ro, ri = [], []
+            for j in range(10):
+                a_ = TAU * j / 10
+                d = np.array((math.cos(a_), 0, math.sin(a_)))
+                tooth = k == 3 and j % 2 == 0
+                yy = y - (0.07 if tooth else 0.0) + (0.012 if j % 2 else 0.0) * (k < 3)
+                rr = r + (0.02 if tooth else 0.0) + (0.012 if j % 2 else 0.0)
+                ro.append(np.array((cx, yy, cz)) + d * rr); ri.append(np.array((cx, yy, cz)) + d * (rr - (0.012 if tooth else 0.04)))
+            Go.append(ro); Gi.append(ri)
+        P.solid(np.array(Go), np.array(Gi), fur, lb, closed=True, rim_color=SHADE)
         f = feet[sd]
         S.hull(_bevel_box(f + (0, 0.065, 0.015), 0.1, 0.065, 0.11, 0.03) + [f + (dx, 0.14, 0.0) for dx in (-0.07, 0.07)], BLUE, [f"leg_{sd}_lo"])
         H.hull(slab(f + (0, 0.07, 0.128), (0, 1, 0), (1, 0, 0), 0.05, 0.006, (0, 0, 1), 0.01, 4), C.TRIM_DARK, [f"leg_{sd}_lo"])
