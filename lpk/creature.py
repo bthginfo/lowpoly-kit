@@ -22,20 +22,26 @@ class Rig:
         self.H = {n: np.array(h, float) for n, _, h in spec}
         self.skel = Skel(spec, tails or {})
         self.parts = {}
+        self.soft = {}
 
-    def part(self, name):
+    def part(self, name, soft=0):
+        """soft: 0 flat facets, 1 smooth shading, 2 smooth + painted top-to-belly gradient."""
         if name not in self.parts:
             self.parts[name] = Part(self.skel)
+            self.soft[name] = soft
         return self.parts[name]
 
     def assemble(self):
-        parts, skins = [], []
+        parts, skins, soft = [], [], []
         for name, P in self.parts.items():
             m, sk = P.build()
             if len(m.f):
-                parts.append((m, "palette")); skins.append(sk)
+                parts.append((m, "palette")); skins.append(sk); soft.append(self.soft[name])
         joints = [{"name": n, "parent": self.names.index(p) if p else -1, "head": tuple(h)} for n, p, h in self.spec]
-        return {"parts": parts, "rig": {"joints": joints, "part_skin": skins, "part_joints": [None] * len(parts)}}
+        rig = {"joints": joints, "part_skin": skins, "part_joints": [None] * len(parts)}
+        if any(soft):
+            rig["part_soft"] = soft
+        return {"parts": parts, "rig": rig}
 
 
 def _unit(v):
@@ -695,8 +701,8 @@ def _lock(P, p, n, g, L, w, col, bones, rng, lift=1.0):
     pts = [p - n * w * 0.35 + sd * w * 0.5, p - n * w * 0.35 - sd * w * 0.5, p - n * w * 0.3 - g * w * 0.35,
            p + n * w * 0.32 * lift + g * L * 0.3,
            p + n * w * 0.12 * lift + g * L * 0.42 + sd * w * 0.55, p + n * w * 0.12 * lift + g * L * 0.42 - sd * w * 0.55,
-           p + n * w * 0.15 * lift + g * L * 0.75 + sd * w * 0.18 + tw * 0.5,
-           p + g * L + n * w * 0.08 + tw]
+           p + n * w * 0.1 * lift + g * L * 0.75 + sd * w * 0.18 + tw * 0.5,
+           p + g * L - n * w * 0.06 + tw]
     P.hull(pts, col, bones)
 
 
@@ -730,7 +736,7 @@ def yak(o, rng):
     for sd in QUAD_LEGS:
         tails[f"leg_{sd}_lo"] = feet[sd]
     R = Rig(spec, tails)
-    P = R.part("body")
+    P = R.part("fur", 2); S = R.part("soft", 1); H = R.part("hard")
 
     # --- body: hidden core + shingled rows of big locks over a front-heavy ellipsoid
     c0 = np.array((0, 0.8, -0.04)); rx, ry, rz = 0.5, 0.42, 0.62
@@ -785,13 +791,13 @@ def yak(o, rng):
     hc = np.array((0, 0.8, 0.6))
     P.hull([hc + _unit(v) * (0.2, 0.19, 0.17) for v in rng.normal(size=(40, 3))], WHITE, ["head"])
     mz = np.array((0, 0.645, 0.8))
-    P.hull(_bevel_box(mz, 0.175, 0.11, 0.1, 0.055) + [mz + (sx * 0.12, 0.12, -0.09) for sx in (-1, 1)], BLUE, ["head"])
-    P.hull(_bevel_box(mz + (0, 0.13, -0.04), 0.075, 0.06, 0.07, 0.03), BLUE, ["head"])
+    S.hull(_bevel_box(mz, 0.175, 0.11, 0.1, 0.055) + [mz + (sx * 0.12, 0.12, -0.09) for sx in (-1, 1)], BLUE, ["head"])
+    S.hull(_bevel_box(mz + (0, 0.13, -0.04), 0.075, 0.06, 0.07, 0.03), BLUE, ["head"])
     for sx in (-1, 1):
         nc = mz + (sx * 0.072, 0.01, 0.1)
-        P.hull(slab(nc, (1, 0, 0), (0, 1, 0), 0.04, 0.024, (0, 0, 1), 0.012, 6), C.HAIR_BLACK, ["head"])
+        H.hull(slab(nc, (1, 0, 0), (0, 1, 0), 0.04, 0.024, (0, 0, 1), 0.012, 6), C.HAIR_BLACK, ["head"])
         ec = hc + (sx * 0.125, -0.01, 0.2)
-        eye(P, ec, 0.042, (sx * 0.55, 0.05, 1), ["head"])
+        eye(H, ec, 0.042, (sx * 0.55, 0.05, 1), ["head"])
         # heavy upper lid, sloping down towards the nose: a determined look
         P.hull([ec + (sx * 0.055, 0.05, 0.0), ec + (-sx * 0.055, 0.035, 0.02), ec + (sx * 0.06, 0.012, 0.03), ec + (-sx * 0.05, -0.008, 0.045),
                 ec + (sx * 0.05, 0.03, -0.04), ec + (-sx * 0.05, 0.01, -0.03)], WHITE, ["head"])
@@ -806,32 +812,34 @@ def yak(o, rng):
     for x, zz in ((0.0, -0.06), (-0.08, -0.1), (0.08, -0.1)):
         _lock(P, hc + (x, 0.2, zz), (x, 1, -0.2), np.array((x * 2, 1.0, -0.55)), 0.26, 0.14, fur, ["head"], rng)
     # beard
-    for x, L in ((-0.1, 0.24), (-0.035, 0.34), (0.035, 0.34), (0.1, 0.24)):
-        _lock(P, mz + (x, -0.06, -0.05), (x * 2, -0.3, 1), np.array((x, -1.0, 0.1)), L, 0.12, fur, ["head"], rng)
+    for x, L in ((-0.13, 0.3), (-0.065, 0.42), (0.0, 0.5), (0.065, 0.42), (0.13, 0.3)):
+        _lock(P, mz + (x, -0.07, -0.04), (x * 2, -0.3, 1), np.array((x * 0.8, -1.0, 0.12)), L, 0.15, fur, ["head"], rng)
 
     # --- horns: thick, swept out then up, with bells on straps
     for sx in (-1, 1):
-        pts = [(sx * 0.14, 0.92, 0.57), (sx * 0.3, 0.94, 0.6), (sx * 0.45, 0.99, 0.62), (sx * 0.54, 1.1, 0.64), (sx * 0.52, 1.23, 0.65), (sx * 0.44, 1.31, 0.64)]
-        G, Cc = chain_rings(pts, [(0, 0.078, 0.078), (1, 0.074, 0.074), (2, 0.064, 0.064), (3, 0.05, 0.05), (4, 0.032, 0.032), (5, 0.006, 0.006)], 7, front=(0, 0, 1))
-        P.grid(G, BLUE, ["head"], centers=Cc, cap0=True, cap1=True)
-        hp = np.array((sx * 0.38, 0.965, 0.61))
-        # strap: a flat band wrapped over the horn and hanging down
-        P.hull([hp + (dx, dy, dz) for dx in (-0.075, 0.075) for dy in (0.085, 0.07) for dz in (-0.04, 0.04)] +
-               [hp + (dx, -0.15, dz) for dx in (-0.012, 0.012) for dz in (-0.04, 0.04)], STRAP, ["head"])
+        pts = [(sx * 0.06, 0.95, 0.6), (sx * 0.26, 0.95, 0.63), (sx * 0.44, 0.99, 0.65), (sx * 0.56, 1.1, 0.67), (sx * 0.56, 1.24, 0.69), (sx * 0.47, 1.33, 0.7)]
+        G, Cc = chain_rings(pts, [(0, 0.1, 0.09), (1, 0.096, 0.088), (2, 0.08, 0.075), (3, 0.06, 0.058), (4, 0.038, 0.036), (5, 0.006, 0.006)], 9, front=(0, 0, 1))
+        S.grid(G, BLUE, ["head"], centers=Cc, cap0=True, cap1=True)
+        hp = np.array((sx * 0.36, 0.965, 0.64))
+        # strap: a band wrapped round the horn, then hanging down to the ring
+        wrap = lathe([(0.102, -0.035), (0.106, 0.0), (0.102, 0.035)], 10, STRAP)
+        S.mesh(wrap.rot("z", 90).move(*hp), ["head"])
+        S.hull([hp + (dx, -0.06, dz) for dx in (-0.016, 0.016) for dz in (-0.034, 0.034)] +
+               [hp + (dx, -0.16, dz) for dx in (-0.016, 0.016) for dz in (-0.034, 0.034)], STRAP, ["head"])
         ring = lathe([(0.045 + 0.013 * math.cos(t), 0.013 * math.sin(t)) for t in np.linspace(-math.pi, math.pi, 7)][::-1], 10, STRAP)
         if ring.volume() < 0:
             ring.f = ring.f[:, ::-1]
-        P.mesh(ring.rot("z", 90).move(*(hp + (0, -0.19, 0))), ["head"])
+        S.mesh(ring.rot("z", 90).move(*(hp + (0, -0.19, 0))), ["head"])
         bt = hp + (0, -0.23, 0.05)
         prof = [(0.15, 0.0), (0.162, 0.018), (0.15, 0.035), (0.118, 0.1), (0.1, 0.17), (0.07, 0.2), (0.03, 0.21)]
         k = 1.25
         bell = lathe([(r * k, (y - 0.21) * k) for r, y in prof], 12, GOLD)
-        P.mesh(bell.move(*bt), ["head"])
+        S.mesh(bell.move(*bt), ["head"])
         band = lathe([(0.134 * k, -0.155 * k), (0.126 * k, -0.12 * k)], 12, GOLD2)
-        P.mesh(band.move(*bt), ["head"])
-        P.hull([bt + (0.135 * k * math.cos(t), -0.207 * k, 0.135 * k * math.sin(t)) for t in np.linspace(0, TAU, 10, endpoint=False)] +
+        S.mesh(band.move(*bt), ["head"])
+        H.hull([bt + (0.135 * k * math.cos(t), -0.207 * k, 0.135 * k * math.sin(t)) for t in np.linspace(0, TAU, 10, endpoint=False)] +
                [bt + (0.12 * k * math.cos(t), -0.17 * k, 0.12 * k * math.sin(t)) for t in np.linspace(0, TAU, 10, endpoint=False)], C.TRIM_DARK, ["head"])
-        P.mesh(icosphere(0.055, 1, STRAP).move(*(bt + (0, -0.275, 0))), ["head"])
+        S.mesh(icosphere(0.06, 1, STRAP).scale(1, 1.3, 1).move(*(bt + (0, -0.3, 0))), ["head"])
 
     # --- stubby legs, fur skirts and big hooves
     for sd in QUAD_LEGS:
@@ -845,8 +853,8 @@ def yak(o, rng):
                 q = np.array((tops[sd][0], h, tops[sd][2])) + _unit(n) * 0.085
                 _lock(P, q, n, np.array((0, -1.0, 0)), L, 0.15, fur, lb, rng)
         f = feet[sd]
-        P.hull(_bevel_box(f + (0, 0.065, 0.015), 0.1, 0.065, 0.11, 0.03) + [f + (dx, 0.14, 0.0) for dx in (-0.07, 0.07)], BLUE, [f"leg_{sd}_lo"])
-        P.hull(slab(f + (0, 0.07, 0.128), (0, 1, 0), (1, 0, 0), 0.05, 0.006, (0, 0, 1), 0.01, 4), C.TRIM_DARK, [f"leg_{sd}_lo"])
+        S.hull(_bevel_box(f + (0, 0.065, 0.015), 0.1, 0.065, 0.11, 0.03) + [f + (dx, 0.14, 0.0) for dx in (-0.07, 0.07)], BLUE, [f"leg_{sd}_lo"])
+        H.hull(slab(f + (0, 0.07, 0.128), (0, 1, 0), (1, 0, 0), 0.05, 0.006, (0, 0, 1), 0.01, 4), C.TRIM_DARK, [f"leg_{sd}_lo"])
 
     # --- tail tuft
     tb = np.array((0, 0.92, -0.62))

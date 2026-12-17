@@ -42,6 +42,27 @@ def wave_weights(duration=WAVE_PERIOD, n=17):
     return ts, w.reshape(-1)
 
 
+def _soft_normals(mesh, crease=52.0):
+    """Per-corner normals averaged over the faces round a vertex that bend less than `crease`
+    degrees from the corner's own face: soft surfaces that keep their hard edges."""
+    fn = mesh.face_normals()
+    t = mesh.v[mesh.f]
+    area = np.linalg.norm(np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]), axis=1)
+    cos_c = np.cos(np.radians(crease))
+    out = np.repeat(fn, 3, axis=0).copy()
+    by_v = {}
+    for fi, tri in enumerate(mesh.f):
+        for v in tri:
+            by_v.setdefault(int(v), []).append(fi)
+    for fi, tri in enumerate(mesh.f):
+        for ci, v in enumerate(tri):
+            fs = by_v[int(v)]
+            ok = [g for g in fs if fn[g] @ fn[fi] > cos_c]
+            n = (fn[ok] * area[ok, None]).sum(0)
+            out[fi * 3 + ci] = n / max(np.linalg.norm(n), 1e-9)
+    return out
+
+
 def write_glb(path, parts, name, extras, colorway="summer", rig=None):
     """parts: Mesh, or list of (Mesh, "palette" | "water" | ...). Returns triangle count.
 
@@ -59,7 +80,8 @@ def write_glb(path, parts, name, extras, colorway="summer", rig=None):
     if rig:
         pj_in = rig.get("part_joints") or [rig.get("face_joint")] + [None] * (len(parts) - 1)
     skin_in = (rig or {}).get("part_skin") or [None] * len(parts)
-    clean, cjoints = [], []
+    soft_in = (rig or {}).get("part_soft") or [0] * len(parts)
+    clean, cjoints, csoft = [], [], []
     for pi, (m, k) in enumerate(parts):
         fj = None
         if len(m.f):
@@ -75,7 +97,7 @@ def write_glb(path, parts, name, extras, colorway="summer", rig=None):
                     fj = np.asarray(src)[keep] if src is not None else np.zeros(int(keep.sum()), int)
             m = type(m)(m.v, m.f[keep], m.c[keep])
         if len(m.f):
-            clean.append((m, k)); cjoints.append(fj)
+            clean.append((m, k)); cjoints.append(fj); csoft.append(soft_in[pi] if pi < len(soft_in) else 0)
     parts = clean
     kinds = []
     for _, k in parts:
@@ -108,6 +130,8 @@ def write_glb(path, parts, name, extras, colorway="summer", rig=None):
         tris = mesh.v[mesh.f].astype(np.float32)
         pos = tris.reshape(-1, 3)
         nrm = np.repeat(mesh.face_normals().astype(np.float32), 3, axis=0)
+        if csoft[pi_]:
+            nrm = _soft_normals(mesh, 52.0 if csoft[pi_] == 2 else 75.0).astype(np.float32)
         uv = np.repeat(np.array([palette.uv(c) for c in mesh.c], np.float32), 3, axis=0)
         n = len(pos)
         idx = np.arange(n, dtype=np.uint16 if n < 65536 else np.uint32)
@@ -119,7 +143,12 @@ def write_glb(path, parts, name, extras, colorway="summer", rig=None):
         if pi_ in ao_vals and not __import__("os").environ.get("LPK_NOAO"):
             a = ao_vals[pi_][mesh.f].reshape(-1)
             # painted look: occlusion cools towards blue instead of going grey (skylight bounce)
-            rgb = np.stack([a ** 1.2, a ** 1.0, a ** 0.65], 1) ** 2.2   # vertex colours are linear
+            rgb = np.stack([a ** 1.2, a ** 1.0, a ** 0.65], 1)
+            if csoft[pi_] == 2:          # painted fur: bright on top, cool blue towards the belly
+                y = mesh.v[mesh.f].reshape(-1, 3)[:, 1]
+                t = np.clip((y - y.min()) / max(np.ptp(y), 1e-6), 0, 1) ** 0.8
+                rgb = rgb * (np.array((0.78, 0.86, 1.0)) * (1 - t)[:, None] + t[:, None])
+            rgb = rgb ** 2.2                                              # vertex colours are linear
             col = np.empty((n, 4), np.uint8)
             col[:, :3] = np.clip(np.round(rgb * 255), 0, 255).astype(np.uint8)
             col[:, 3] = 255
