@@ -13,7 +13,7 @@ import recipes.nature, recipes.props, recipes.terrain, recipes.terrain_props, re
 import recipes.buildings, recipes.building_props, recipes.landmarks, recipes.rooms, recipes.furniture  # noqa: E402,F401
 import recipes.characters, recipes.fx  # noqa: E402,F401
 
-VERSION = "0.13.1"
+VERSION = "0.14.0"
 OUT = pathlib.Path(__file__).parent / "dist"
 
 
