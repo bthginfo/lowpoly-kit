@@ -10,7 +10,7 @@ import math
 import numpy as np
 
 from .palette import C
-from .geo import icosphere
+from .geo import icosphere, lathe
 from .loft import Part, Skel, ring_xz, chain_rings, frame, TAU
 
 
@@ -59,6 +59,46 @@ def eye(P, c, r, out, bones, iris=C.HAIR_BLACK, shine=True):
         P.hull(slab(np.asarray(c) + out * r * 0.5 + v * r * 0.35 + u * r * 0.2, u, v, r * 0.32, r * 0.32, out, r * 0.25, 5), C.FLOWER_WHITE, bones)
 
 
+def shards(P, G, Cc, rng, cols, length, bones, rows=None, down=1.0, back=(0, 0, -0.6), width=None, every=1):
+    """Fur as chunky faceted locks lying along the body like shingles: each lock is a flat pointed
+    blade rooted on a ring point, running down-slope (and backwards), lifted a little off the skin."""
+    G = np.asarray(G, float)
+    K, N = G.shape[:2]
+    rows = range(K) if rows is None else rows
+    flow = np.array((0, -down, 0)) + np.asarray(back, float)
+    for k in rows:
+        w = width or 0.95 * np.linalg.norm(G[k, 1] - G[k, 0])
+        for i in range(0, N, every):
+            p = G[k, i]
+            n = _unit(p - Cc[k])
+            if n[1] < -0.8:
+                continue
+            g = flow - n * (flow @ n)
+            if np.linalg.norm(g) < 1e-3:
+                g = np.asarray(back, float) - n * (np.asarray(back, float) @ n)
+            g = _unit(g)
+            sd = _unit(np.cross(n, g))
+            Lk = length * rng.uniform(0.85, 1.1) * (1.0 + 0.6 * max(0.0, -n[1]))
+            wk = w * rng.uniform(0.9, 1.2)
+            root = p - n * wk * 0.15 - g * wk * 0.3
+            pts = [root + sd * wk, root - sd * wk, root + n * wk * 0.25,
+                   p + g * Lk * 0.45 + n * wk * 0.38 + sd * wk * 0.35, p + g * Lk * 0.45 + n * wk * 0.38 - sd * wk * 0.35,
+                   p + g * Lk + n * Lk * 0.12 + sd * wk * (0.3 + rng.uniform(-0.1, 0.1)),
+                   p + g * Lk * 0.9 + n * Lk * 0.1 - sd * wk * (0.3 + rng.uniform(-0.1, 0.1))]
+            c = cols[0] if rng.random() < 0.84 else cols[1 + int(rng.integers(len(cols) - 1))]
+            P.hull(pts, c, bones)
+
+
+def coat(P, G, Cc, rng, cols, length, bones, rows=None, **kw):
+    """Two staggered layers of locks (ring points and the quad centres between them): a closed coat."""
+    G = np.asarray(G, float); Cc = np.asarray(Cc, float)
+    shards(P, G, Cc, rng, cols, length, bones, rows, **kw)
+    Gm = (G[:-1] + np.roll(G[:-1], -1, axis=1) + G[1:] + np.roll(G[1:], -1, axis=1)) / 4
+    Cm = (Cc[:-1] + Cc[1:]) / 2
+    r2 = None if rows is None else [k for k in rows if k < len(Gm)]
+    shards(P, Gm, Cm, rng, cols, length * 0.9, bones, r2, **kw)
+
+
 def axis_loft(P, origin, axis, up, stations, color, bones, n=12, ex=2.3, cap0=True, cap1=True, window=0.05):
     """Loft along a straight axis. stations: (u, half width, up radius, down radius, up offset)."""
     a = _unit(axis); upv = np.asarray(up, float); upv = _unit(upv - a * (upv @ a))
@@ -84,6 +124,13 @@ BODY_ST = [  # t along the body (rump -0.5 .. chest 0.5), width, up, down, y off
 
 
 def quadruped(o, rng):
+    o = dict(o)
+    cute = o.get("cute", 1.0)                       # stylised: bigger head, shorter legs, softer snout
+    o["hr"] = o.get("hr", 0.1) * (1 + 0.22 * cute)
+    o["ml"] = o.get("ml", 0.1) * (1 - 0.15 * cute)
+    if "muzzle_r" in o:
+        o["muzzle_r"] *= 1 + 0.15 * cute
+    o["leg"] = o["leg"] * (1 - 0.1 * cute)
     L, leg, bh, bw = o["L"], o["leg"], o["bh"], o["bw"]
     col, col2 = o.get("color", C.SOIL), o.get("color2", C.CREAM)
     cy = leg + bh / 2
@@ -143,6 +190,9 @@ def quadruped(o, rng):
             cc = np.where((n[:, 1] < -0.55) & (cen[:, 1] < cy - bh * 0.15), col2, cc)
         return cc
     P.grid(G, body_col, BODY, centers=Cc, cap0=True, cap1=True, window=L * 0.2)
+    if o.get("shag"):
+        scol, slen = o["shag"]
+        coat(P, G, Cc, rng, scol, slen, BODY, rows=range(1, len(G) - 1))
     if o.get("wool"):
         Gw = G.copy()
         K_, N_ = G.shape[:2]
@@ -194,6 +244,8 @@ def quadruped(o, rng):
         G, Cc = chain_rings(pts, st, 9)
         legc = (lambda cen, n, low=low: np.where(cen[:, 1] < low[1], sock, col)) if sock != col else col
         P.grid(G, legc, ["body", b, bl], centers=Cc, cap0=True, cap1=True, window=lr * 1.5)
+        if o.get("shag"):
+            coat(P, G, Cc, rng, o["shag"][0], o["shag"][1] * 0.7, ["body", b], rows=range(1, 5), back=(0, 0, 0))
         if o.get("hoof"):
             hc = o["hoof"]
             ring = lambda r, y, dz, foot=foot: [foot + (r * math.cos(a), y, dz + r * math.sin(a) * 1.1) for a in np.arange(8) / 8 * TAU]
@@ -212,6 +264,10 @@ def quadruped(o, rng):
     nm = (nk + hd) / 2 + (0, 0, -nr * 0.15)
     G, Cc = chain_rings([n0, nk, nm, hd - fwd * hr * 0.2], [(0, nr * 1.45, nr * 1.4), (1, nr * 1.25, nr * 1.25), (2, nr * 1.0, nr * 1.05), (3, nr * 0.85, nr * 0.9)], 10, front=(0, 0, 1))
     P.grid(G, col, ["body", "neck", "head"], centers=Cc, cap0=True, window=nr * 2)
+    shag = o.get("shag")
+    if shag:
+        scol, slen = shag
+        coat(P, G, Cc, rng, scol, slen * 0.8, ["neck", "head"], rows=range(1, len(G)), back=(0, 0, -0.3))
     if o.get("mane"):
         steps = 8
         for k in range(steps):
@@ -249,7 +305,7 @@ def quadruped(o, rng):
         if o.get("blaze"):
             cc = np.where((np.abs(cen[:, 0]) < hr * 0.22) & (u > -hr * 0.1) & (n @ up > 0.45), C.FLOWER_WHITE, cc)
         if not trunk:
-            cc = np.where(u > tip_u - mr * sn * 0.12, nose, cc)
+            cc = np.where(u > tip_u - mr * sn * o.get("nose_len", 0.12), nose, cc)
         return cc
     axis_loft(P, hd, fwd, up, st, head_col, ["head"], n=12, window=0.03)
     side = np.cross(fwd, up)
@@ -264,8 +320,9 @@ def quadruped(o, rng):
         P.grid(G, hcol, ["head"], centers=Cc, cap1=True)
     for sx in (-1, 1):
         ep = hd + fwd * hr * 0.42 + up * hr * 0.3 + side * sx * hr * 0.72
-        eye(P, ep, hr * 0.13, fwd * 0.6 + side * sx, ["head"])
-        P.hull(slab(ep + up * hr * 0.12 - fwd * hr * 0.02 - side * sx * hr * 0.02, side, fwd, hr * 0.15, hr * 0.14, up, hr * 0.06, 6), hcol, ["head"])
+        eye(P, ep, hr * 0.15, fwd * 0.6 + side * sx, ["head"])
+        if not o.get("shag"):
+            P.hull(slab(ep + up * hr * 0.12 - fwd * hr * 0.02 - side * sx * hr * 0.02, side, fwd, hr * 0.15, hr * 0.14, up, hr * 0.06, 6), hcol, ["head"])
         ear = o.get("ears", "point")
         er = o.get("ear_size", 1.0) * hr
         ec = o.get("ear_color", col)
@@ -327,6 +384,33 @@ def quadruped(o, rng):
                           (p1 + (p2 - p1) * 0.5, (sx * hr * 0.45, hr * 0.3, -hr * 0.45)), (p1 + (p2 - p1) * 0.7, (-sx * hr * 0.05, hr * 0.55, hr * 0.2))):
                 G, Cc = chain_rings([q0, q0 + np.array(d)], [(0, hr * 0.06, hr * 0.06), (1, hr * 0.02, hr * 0.02)], 5)
                 P.grid(G, C.WOOD_LIGHT, ["head"], centers=Cc, cap1=True)
+    if o.get("shag"):                                                  # fringe falling over the brow
+        scol, slen = o["shag"]
+        for k in range(9):
+            a = (k / 8 - 0.5) * 2.4
+            root = hd + up * hr * 0.85 + side * math.sin(a) * hr * 0.75 - fwd * hr * (0.15 + 0.25 * abs(math.cos(a)))
+            tip = root + fwd * hr * 0.55 - up * hr * rng.uniform(0.45, 0.75) + side * math.sin(a) * hr * 0.25
+            w = hr * 0.18
+            P.hull([root + side * w, root - side * w, root + up * w, root - fwd * w, tip], scol[k % len(scol)], ["head"])
+    if o.get("horns") == "yak":
+        hc = o.get("horn_color", C.ACCENT_DARK)
+        for sx in (-1, 1):
+            p0 = hd + up * hr * 0.55 + side * sx * hr * 0.55 - fwd * hr * 0.15
+            pts = [p0, p0 + side * sx * hr * 0.75 + up * hr * 0.05, p0 + side * sx * hr * 1.35 + up * hr * 0.55, p0 + side * sx * hr * 1.3 + up * hr * 1.15 + fwd * hr * 0.25]
+            G, Cc = chain_rings(pts, [(0, hr * 0.26, hr * 0.26), (1, hr * 0.21, hr * 0.21), (2, hr * 0.14, hr * 0.14), (3, hr * 0.03, hr * 0.03)], 8)
+            P.grid(G, hc, ["head"], centers=Cc, cap1=True)
+            if o.get("bells"):
+                hang = p0 + side * sx * hr * 0.95 + up * hr * 0.15
+                bell_top = hang - up * hr * 0.9
+                Gs, Cs = chain_rings([hang + up * hr * 0.05, bell_top], [(0, hr * 0.07, hr * 0.03), (1, hr * 0.07, hr * 0.03)], 4, front=side)
+                P.grid(Gs, o["bells"][1], ["head"], centers=Cs, cap0=True, cap1=True)
+                ring = [bell_top + (math.cos(a) * hr * 0.12, math.sin(a) * hr * 0.12 * 0, 0) for a in ()]
+                prof = [(0.0, 0.0), (0.42, 0.0), (0.5, -0.04), (0.47, -0.12), (0.34, -0.6), (0.22, -0.8), (0.0, -0.84)]
+                bell = lathe([(r * hr * 1.05, y * hr * 1.05) for r, y in prof[::-1]], 10, o["bells"][0])
+                if bell.volume() < 0:
+                    bell.f = bell.f[:, ::-1]
+                P.mesh(bell.move(*(bell_top - up * 0.0 + np.array((0, -hr * 0.88, 0)) * 0 + np.array((0, 0, 0)))).move(0, -hr * 0.0, 0), ["head"])
+                P.mesh(icosphere(hr * 0.14, 1, o["bells"][1]).move(*(bell_top + np.array((0, -hr * 0.92, 0)))), ["head"])
     if o.get("beard"):
         b0 = hd + fwd * hr * 0.7 - up * hr * 0.6
         P.hull([b0 + side * hr * 0.12, b0 - side * hr * 0.12, b0 + fwd * hr * 0.15, b0 - fwd * hr * 0.1, b0 - up * hr * 0.6 + fwd * hr * 0.05], col2, ["head"])

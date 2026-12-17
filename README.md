@@ -301,7 +301,7 @@ Wandermönch, Gelehrter, Ninja), Antike (Legionär, Bürger in Toga, Bürgerin),
 Kultist, Mumie, Zombie, Schwarzer Ritter, Schleim (3 Farben), Fledermaus, Spinne (normal, riesig).
 
 **Tiere** (`animal_*`): Hund, Hütehund, Katze, Schaf, Kuh, Pferd, Reitpferd, Schwein, Ziege,
-Kamel, Hirsch, Fuchs, Wolf, Bär, Eisbär, Hase, Wildschwein, Elefant, Huhn, Hahn, Ente, Krähe,
+Kamel, Yak (mit Glocken), Hirsch, Fuchs, Wolf, Bär, Eisbär, Hase, Wildschwein, Elefant, Huhn, Hahn, Ente, Krähe,
 Möwe, Papagei, Fisch, Koi, Tropenfisch.
 
 `catalog.json → characters` beschreibt Rigs, Clips und Laufgeschwindigkeiten (passend zur
@@ -447,3 +447,9 @@ GitHub-Release (zählt nicht gegen den Actions-Speicher).
 - `pull`-CLI für Offline-Builds (einzelne Kits ins Projekt holen)
 - Godot-Addon
 - mehr Kits
+
+### Stil-Details (ab 0.12)
+
+- **Ambient Occlusion** wird pro Vertex gebacken und als `COLOR_0` gespeichert (Engines multiplizieren es automatisch). `LPK_NOAO=1` schaltet es ab.
+- **Fell**: zottelige Tiere (Yak, Schaf, Bär, Eisbär) tragen ein Fell aus zwei versetzten Lagen facettierter Strähnen.
+- **Fassaden-Baukasten** (`lpk/facade.py`): Mauerwerk mit Steinreihen, Ecksteine, Strebepfeiler, Schieferdächer, Rosette, Schallläden.
