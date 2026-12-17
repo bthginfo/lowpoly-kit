@@ -42,6 +42,41 @@ def wave_weights(duration=WAVE_PERIOD, n=17):
     return ts, w.reshape(-1)
 
 
+def _paint(mesh, level):
+    """Hand-painted look for hero parts, per corner (multiplies the palette colour):
+    convex edges stay bright, hollows turn cool blue, a warm-top / cool-bottom gradient over the
+    part (stronger on fur), and a faint per-face value jitter like brush strokes."""
+    v, f = mesh.v, mesh.f
+    fn = mesh.face_normals()
+    t = v[f]
+    area = np.linalg.norm(np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]), axis=1)
+    vn = np.zeros_like(v)
+    for k in range(3):
+        np.add.at(vn, f[:, k], fn * area[:, None])
+    vn /= np.linalg.norm(vn, axis=1, keepdims=True) + 1e-12
+    # convexity per vertex: mean of n . (v - neighbour) / |v - neighbour|
+    acc = np.zeros(len(v)); cnt = np.zeros(len(v))
+    for a, b in ((0, 1), (1, 2), (2, 0), (1, 0), (2, 1), (0, 2)):
+        d = v[f[:, a]] - v[f[:, b]]
+        L = np.linalg.norm(d, axis=1) + 1e-9
+        np.add.at(acc, f[:, a], np.einsum("ij,ij->i", vn[f[:, a]], d) / L)
+        np.add.at(cnt, f[:, a], 1)
+    cv = acc / np.maximum(cnt, 1)
+    s = max(np.percentile(np.abs(cv), 90), 1e-6)
+    cv = np.clip(cv / s, -1, 1)[f].reshape(-1)
+    cool = np.array((0.74, 0.82, 1.0)); warm = np.array((1.0, 0.985, 0.95))
+    k_conc = np.clip(-cv, 0, 1)[:, None] * (0.8 if level == 2 else 0.35)
+    out = (1 - k_conc) + k_conc * cool
+    out = out * (1 - np.clip(cv, 0, 1)[:, None] * 0.0) # convex: keep full value
+    y = t.reshape(-1, 3)[:, 1]
+    g = np.clip((y - y.min()) / max(np.ptp(y), 1e-6), 0, 1) ** 0.75
+    lo = np.array((0.7, 0.79, 0.98)) if level == 2 else np.array((0.86, 0.9, 0.98))
+    out = out * (lo * (1 - g)[:, None] + warm * g[:, None])
+    rng = np.random.default_rng(len(f))
+    jit = np.repeat(1.0 - rng.uniform(0, 0.06 if level == 2 else 0.04, len(f)), 3)
+    return out * jit[:, None]
+
+
 def _soft_normals(mesh, crease=52.0):
     """Per-corner normals averaged over the faces round a vertex that bend less than `crease`
     degrees from the corner's own face: soft surfaces that keep their hard edges."""
@@ -131,7 +166,7 @@ def write_glb(path, parts, name, extras, colorway="summer", rig=None):
         pos = tris.reshape(-1, 3)
         nrm = np.repeat(mesh.face_normals().astype(np.float32), 3, axis=0)
         if csoft[pi_]:
-            nrm = _soft_normals(mesh, 52.0 if csoft[pi_] == 2 else 75.0).astype(np.float32)
+            nrm = _soft_normals(mesh, 30.0 if csoft[pi_] == 2 else 75.0).astype(np.float32)
         uv = np.repeat(np.array([palette.uv(c) for c in mesh.c], np.float32), 3, axis=0)
         n = len(pos)
         idx = np.arange(n, dtype=np.uint16 if n < 65536 else np.uint32)
@@ -146,10 +181,8 @@ def write_glb(path, parts, name, extras, colorway="summer", rig=None):
                 a = 1 - (1 - a) * 0.55
             # painted look: occlusion cools towards blue instead of going grey (skylight bounce)
             rgb = np.stack([a ** 1.2, a ** 1.0, a ** 0.65], 1)
-            if csoft[pi_] == 2:          # painted fur: bright on top, cool blue towards the belly
-                y = mesh.v[mesh.f].reshape(-1, 3)[:, 1]
-                t = np.clip((y - y.min()) / max(np.ptp(y), 1e-6), 0, 1) ** 0.8
-                rgb = rgb * (np.array((0.84, 0.9, 1.0)) * (1 - t)[:, None] + t[:, None])
+            if csoft[pi_]:
+                rgb = rgb * _paint(mesh, csoft[pi_])
             rgb = rgb ** 2.2                                              # vertex colours are linear
             col = np.empty((n, 4), np.uint8)
             col[:, :3] = np.clip(np.round(rgb * 255), 0, 255).astype(np.uint8)
@@ -178,10 +211,16 @@ def write_glb(path, parts, name, extras, colorway="summer", rig=None):
 
     images = [{"bufferView": add_view(palette.png(colorway)), "mimeType": "image/png", "name": "palette"}]
     textures = [{"sampler": 0, "source": 0}]
+    has_gloss = bool(all_c & palette.GLOSS_SLOTS)
+    if has_gloss:
+        images.append({"bufferView": add_view(palette.mr_png()), "mimeType": "image/png", "name": "palette_surface"})
+        textures.append({"sampler": 0, "source": len(images) - 1})
+        gloss_tex = len(textures) - 1
     if has_emissive:
         images.append({"bufferView": add_view(palette.png(colorway, emissive=True)),
                        "mimeType": "image/png", "name": "palette_emissive"})
-        textures.append({"sampler": 0, "source": 1})
+        textures.append({"sampler": 0, "source": len(images) - 1})
+        emis_tex = len(textures) - 1
 
     materials = []
     for k in kinds:
@@ -189,8 +228,10 @@ def write_glb(path, parts, name, extras, colorway="summer", rig=None):
             m = {"name": {"palette": "palette", "fringe": "palette_fringe", "detail": "palette_detail"}[k],
                  "pbrMetallicRoughness": {
                 "baseColorTexture": {"index": 0}, "metallicFactor": 0.0, "roughnessFactor": 0.9}}
+            if has_gloss:
+                m["pbrMetallicRoughness"].update({"metallicRoughnessTexture": {"index": gloss_tex}, "metallicFactor": 1.0, "roughnessFactor": 1.0})
             if has_emissive:
-                m["emissiveTexture"] = {"index": 1}
+                m["emissiveTexture"] = {"index": emis_tex}
                 m["emissiveFactor"] = [1.0, 1.0, 1.0]
         elif k in ("snow", "leaves"):
             m = {"name": "season_" + k, "pbrMetallicRoughness": {

@@ -729,7 +729,7 @@ def yak(o, rng):
     """Stylised hero yak: a front-heavy mass of big pointed locks, head sunk in the mane under a
     forelock, flat slate muzzle, thick swept horns with big bells on straps, stubby legs and hooves."""
     WHITE, SHADE, DEEP = C.SNOW, C.ICE, C.ICE
-    BLUE, PERI, STRAP, GOLD, GOLD2 = C.NAVY, C.PERIWINKLE, C.TURQUOISE, C.FLOWER_YELLOW, C.HAIR_BLOND
+    BLUE, PERI, STRAP, GOLD, GOLD2 = C.NAVY, C.PERIWINKLE, C.TURQUOISE, C.GOLD, C.GOLD_DARK
     fur = _fur_col(WHITE, WHITE, SHADE)
     lx, lz = 0.25, 0.3
     spec = [("body", None, (0, 0.72, 0)), ("neck", "body", (0, 0.86, 0.34)), ("head", "neck", (0, 0.82, 0.56)), ("tail", "body", (0, 0.9, -0.56))]
