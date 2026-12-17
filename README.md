@@ -8,7 +8,7 @@ Unity (glTFast) und Blender laufen.
 python3 build.py        # erzeugt dist/: models/*.glb, palettes/*.png, catalog.json
 ```
 
-Abhängigkeiten: Python 3 mit numpy, Pillow, shapely, triangle, contourpy, scikit-image, fast_simplification (`pip install -r requirements.txt`). Kein Blender nötig.
+Abhängigkeiten: Python 3 mit numpy, Pillow, shapely, triangle, contourpy, scipy (`pip install -r requirements.txt`). Kein Blender nötig.
 
 ## Aufbau
 
@@ -20,8 +20,8 @@ Abhängigkeiten: Python 3 mit numpy, Pillow, shapely, triangle, contourpy, sciki
 | `recipes/*.py` | Rezepte, je ein `@asset(...)` mit Varianten (Seed + Parameter) |
 | `lpk/walls.py`, `lpk/walls_world.py` | Wandteile aller Bauweisen |
 | `lpk/building.py` | Dächer (Profile, Flachdächer), Böden, Gauben |
-| `lpk/sculpt.py` | Sculpt-Kern: SDF-Grundkörper (Ellipsoid, Kapsel/Kegel, Box, Scheibe) mit weicher Vereinigung, Marching Cubes, Dezimierung, Farbe pro Grundkörper, weiche 2-Gelenk-Gewichte |
-| `lpk/figure.py` | Menschen in Schichten: Haut, Hemd, Hose, Schuhe, Gürtel, Kopf mit Gesicht, Haare, Kopfbedeckung, Kleidung und Rüstung |
+| `lpk/loft.py` | Ring-Loft-Kern: Superellipsen-Querschnitte zu Vierecks-Reihen, Schalen mit Dicke und Saum, konvexe Kleinteile, Gewichte über Gelenkfenster |
+| `lpk/figure.py` | Menschen: Körper-Stationen, Kleidung mit Zugabe, Kopf mit Gesicht, Haare, Hüte, Rüstungen, Skelett |
 | `lpk/creature.py` | Tiere und Kreaturen: Vierbeiner mit zweiteiligen Beinen, Vögel, Fische, Fledermaus, Spinne, Schleim |
 | `viewer/index.html` | three.js-Vorschau: Gelände, Städte, Katalog nach Gruppen, Colorways |
 
@@ -263,20 +263,20 @@ Stalagmiten, Kristalle, Ratte, Schleimpfütze, Kistenstapel.
 
 ## Figuren: Menschen, Gegner, Tiere
 
-Figuren und Tiere sind modelliert statt aus Kästen gebaut: Jeder Körperteil ist eine Summe
-weicher Grundkörper (Signed Distance Fields), die per Marching Cubes zu einer Fläche werden und
-dann auf ein festes Dreiecksbudget dezimiert werden (Menschen etwa 5.000 bis 7.500 Dreiecke,
-Tiere 2.600 bis 3.300, Kleintiere 1.100 bis 3.100). Menschen bestehen aus Schichten: Körper,
-Kleidung, Rüstung, Kopf mit Augen, Brauen, Lippen und Ohren, Haare, Bart und Hut sind jeweils
-eigene geschlossene Formen; verdeckte Flächen darunter werden entfernt. Proportionen sind
-realistisch (1,78 m), Statur über `bulk`, `belly`, `female`, `scale`, Gesichter über `nose`,
-`jaw`, `ears` (`pointy`), `tusks`.
+Figuren und Tiere sind aus Ring-Lofts gebaut: Jeder Körperteil ist eine Folge gemessener
+Querschnitte (Rumpf vom Schritt bis zum Hals, Arme von Schulter bis Handgelenk, Beine von Hüfte bis
+Knöchel, Kopf aus 12 Ringen), verbunden durch gleichmäßige Vierecke. Dadurch liest sich die Fläche
+als ruhige, gewollte Facettierung statt als Dreieckshaufen. Kleidung ist derselbe Querschnitt mit
+Zugabe (Hemd 9 mm, Weste 18 mm, Jacke 22 mm) und hat an jedem offenen Ende einen Saum mit Dicke;
+Haut unter Kleidung wird gar nicht erst gebaut. Gesichter haben eigene Kleinteile (Nase, Lider,
+Augen mit Iris, Brauen, Lippen, Ohren), Haare, Bärte und Kapuzen sind Schalen über der Kopfform mit
+Haaransatz und Strähnen, Hüte sind Drehkörper. Menschen haben etwa 4.500 bis 7.500 Dreiecke, Tiere
+1.400 bis 1.800, Kleintiere 300 bis 1.500. Proportionen sind realistisch (1,78 m), Statur über
+`bulk`, `belly`, `female`, `scale`, Gesichter über `nose`, `jaw`, `ears` (`pointy`), `tusks`.
 
-Gewichte sind weich (zwei Gelenke pro Ecke, nur zwischen Eltern und Kind), Arme, Beine und Rumpf
-werden getrennt modelliert und nur hart vereinigt, damit nichts zusammenwächst. Vierbeiner haben
-pro Bein ein zweites Gelenk (`leg_fl_lo` …) für Knie und Sprunggelenk; Gang, Galopp und Schlaf
-beugen es mit. Die Marching-Cubes-Ergebnisse liegen in `.cache/sculpt/` (Schlüssel = Form, nicht
-Farbe), ein Build ohne Cache dauert rund drei Minuten und ist bitgenau reproduzierbar.
+Gewichte sind weich (zwei Gelenke pro Ecke, Überblendung nur in einem Fenster um das Gelenk), so
+knicken Ellbogen und Knie in einem sauberen Band. Vierbeiner haben pro Bein ein zweites Gelenk
+(`leg_fl_lo` …) für Knie und Sprunggelenk; Gang, Galopp und Schlaf beugen es mit.
 Ursprung zwischen den Füßen, Blickrichtung +Z. Die Clips laufen auf der Stelle, bewegt wird die
 Figur vom Spiel.
 
