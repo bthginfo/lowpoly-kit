@@ -1,8 +1,9 @@
 """Kit: nature. Trees, rocks, bushes, grass, mushrooms.
 
-Detail pass: pines are stacks of drooping star-shaped branch skirts, oaks have root flares,
-visible limbs and a lumpy crown of many leaf clusters, rocks are chiselled with flat facets,
-strata and moss, bushes carry flowers or berries, grass is a tuft of curved blades.
+Pines are stacks of drooping star-shaped branch skirts. Oaks and bushes have a crown of a few big,
+gently lumpy leaf masses in clean rows (faces buried in a neighbour are dropped, tops catch light in
+patches). Rocks are boxes cut by random planes: few, large, clean facets with moss on top. Bushes
+carry flowers or berries, grass is a tuft of curved blades.
 """
 import math
 import numpy as np
@@ -80,6 +81,82 @@ def _chisel(m, rng, cuts=5):
     return out
 
 
+def _blob_sphere(rng, r, seg=9, rings=6):
+    """Low-poly sphere in clean rows (lathe), its radius pushed in and out by a smooth lumpy field."""
+    prof = [(0.0, -r)] + [(r * math.sin(math.pi * k / rings), -r * math.cos(math.pi * k / rings)) for k in range(1, rings)] + [(0.0, r)]
+    m = lathe(prof, seg, C.LEAF, phase=rng.uniform(0, 1))
+    if m.volume() < 0:
+        m.f = m.f[:, ::-1]
+    ph = rng.uniform(0, 2 * math.pi, 3)
+    d = m.v / np.maximum(np.linalg.norm(m.v, axis=1, keepdims=True), 1e-9)
+    w = 1 + 0.1 * np.sin(d[:, 0] * 3.1 + ph[0]) * np.cos(d[:, 2] * 2.7 + ph[1]) + 0.06 * np.sin(d[:, 1] * 4.0 + ph[2])
+    m.v = m.v * w[:, None]
+    return m
+
+
+def _crown(rng, blobs, tones=(C.LEAF_LIGHT, C.LEAF, C.LEAF_DARK)):
+    """Leaf masses from a few big blobs: faces buried inside a neighbour are dropped, tops catch light
+    in patches, undersides are dark."""
+    light, mid, dark = tones
+    meshes = []
+    for c, r, sq in blobs:
+        meshes.append(_blob_sphere(rng, r).scale(1, sq, 1).move(*c))
+    out = []
+    patch = [np.array(rng.normal(size=3)) for _ in range(3)]
+    for i, m in enumerate(meshes):
+        cen = m.v[m.f].mean(1)
+        keep = np.ones(len(m.f), bool)
+        for j, (c, r, sq) in enumerate(blobs):
+            if j == i:
+                continue
+            q = (cen - np.asarray(c)) / np.array((r, r * sq, r))
+            keep &= (q * q).sum(1) > 0.92 ** 2
+        m.f, m.c = m.f[keep], m.c[keep]
+        n = m.face_normals()
+        cc = np.full(len(m.f), mid)
+        lit = n[:, 1] > 0.35
+        for pv in patch:
+            pv = pv / np.linalg.norm(pv); pv[1] = abs(pv[1]) + 0.6; pv /= np.linalg.norm(pv)
+            lit |= (n @ pv) > 0.82
+        cc[lit & (n[:, 1] > -0.1)] = light
+        cc[n[:, 1] < -0.45] = dark
+        m.c = cc
+        out.append(m)
+    return out
+
+
+def _stone(rng, size, flat=0.75, cuts=None, moss=True):
+    """A stone as a box cut by random planes: few, large, clean facets."""
+    from scipy.spatial import HalfspaceIntersection, ConvexHull
+    a, b, c = size / 2, size / 2 * flat, size / 2 * rng.uniform(0.75, 1.0)
+    H = [[1, 0, 0, -a], [-1, 0, 0, -a], [0, 1, 0, -b], [0, -1, 0, -b], [0, 0, 1, -c], [0, 0, -1, -c]]
+    for _ in range(cuts or int(rng.integers(13, 19))):
+        n = rng.normal(size=3); n /= np.linalg.norm(n)
+        supp = abs(n[0]) * a + abs(n[1]) * b + abs(n[2]) * c
+        H.append([n[0], n[1], n[2], -supp * rng.uniform(0.5, 0.78)])
+    hs = HalfspaceIntersection(np.array(H, float), np.zeros(3))
+    V = hs.intersections
+    hull = ConvexHull(V)
+    F = hull.simplices.copy()
+    t = V[F]
+    nrm = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+    bad = np.einsum("ij,ij->i", nrm, t.mean(1)) < 0
+    F[bad] = F[bad][:, ::-1]
+    m = Mesh(V, F, np.full(len(F), C.STONE))
+    m = m.rot("y", rng.uniform(0, 360))
+    n = m.face_normals()
+    lo, hi = m.v[:, 1].min(), m.v[:, 1].max()
+    cen = m.v[m.f].mean(1)
+    cc = np.where(n[:, 1] > 0.45, C.STONE_LIGHT, np.where(n[:, 1] < -0.25, C.STONE_DARK, C.STONE))
+    # side faces alternate a little so facets read separately
+    plane_id = np.round(n * 4).astype(int) @ np.array((17, 5, 3))
+    cc = np.where((n[:, 1] <= 0.45) & (n[:, 1] >= -0.25) & (plane_id % 3 == 0), C.STONE_DARK, cc)
+    if moss and size >= 0.5:
+        cc = np.where((n[:, 1] > 0.78) & ((cen[:, 1] - lo) > (hi - lo) * 0.55), C.CLIFF_MOSS, cc)
+    m.c = cc
+    return m.ground(sink=size * 0.06)
+
+
 # ------------------------------------------------------------------ trees
 @asset("pine", "nature", ["tree", "conifer"], [
     {"seed": 1, "height": 3.2, "tiers": 4, "suffix": "small"},
@@ -111,38 +188,19 @@ def pine(rng, height=4.5, tiers=4):
     {"seed": 6, "height": 5.2, "suffix": "c"},
 ])
 def oak(rng, height=4.4):
-    trunk_h = height * 0.42
-    parts = _trunk(rng, 0.27, 0.17, trunk_h, roots=5, n=8)
-    top = np.array((rng.uniform(-0.05, 0.05), trunk_h, rng.uniform(-0.05, 0.05)))
-    parts.append(_limb((0, trunk_h * 0.9, 0), top + (0, height * 0.12, 0), 0.15, 0.1, C.BARK, 6))
-    cy = height * 0.64
-    crown_r = height * 0.36
-    leaves = []
+    trunk_h = height * 0.45
+    parts = _trunk(rng, 0.25, 0.16, trunk_h, roots=4, n=8)
+    cy = height * 0.66
+    R = height * 0.3
+    blobs = [((rng.uniform(-0.08, 0.08), cy + R * 0.35, rng.uniform(-0.08, 0.08)), R * 1.05, 0.86)]
     nb = int(rng.integers(3, 5))
-    for k in range(nb):                                      # main limbs, each ending in a leaf mass
-        a = 2 * math.pi * (k + rng.uniform(-0.25, 0.25)) / nb
-        end = np.array((math.cos(a) * crown_r * 0.62, cy + rng.uniform(-0.05, 0.15) * height, math.sin(a) * crown_r * 0.62))
-        start = np.array((0, trunk_h * rng.uniform(0.8, 1.0), 0))
-        parts.append(_limb(start, end, 0.11, 0.045, C.BARK))
-        mid = (start + end) / 2 + (0, 0.1, 0)
-        twig_end = mid + (math.cos(a + 1.2) * 0.35, 0.35, math.sin(a + 1.2) * 0.35)
-        parts.append(_limb(mid, twig_end, 0.035, 0.015, C.BARK, 4))
-        leaves.append((end, crown_r * rng.uniform(0.5, 0.62)))
-        leaves.append((twig_end + (0, 0.05, 0), crown_r * rng.uniform(0.3, 0.4)))
-    leaves.append((np.array((0, cy + height * 0.12, 0)), crown_r * 0.68))
-    for _ in range(int(rng.integers(5, 8))):                 # filler clusters on the surface
-        a = rng.uniform(0, 2 * math.pi); e = rng.uniform(-0.3, 0.9)
-        p = np.array((math.cos(a) * math.cos(e) * crown_r * 0.9, cy + math.sin(e) * crown_r * 0.6 + height * 0.05, math.sin(a) * math.cos(e) * crown_r * 0.9))
-        leaves.append((p, crown_r * rng.uniform(0.25, 0.38)))
-    for p, r in leaves:
-        blob = icosphere(r, 1, C.LEAF).scale(1, 0.82, 1).jitter(rng, r * 0.12).rot("y", rng.uniform(0, 360))
-        shade = rng.random()
-        nrm = blob.face_normals()
-        up = nrm[:, 1]
-        blob.c[:] = C.LEAF
-        blob.c[up > (0.35 if shade > 0.4 else 0.6)] = C.LEAF_LIGHT
-        blob.c[up < -0.55] = C.LEAF_DARK
-        parts.append(blob.move(*p))
+    for k in range(nb):
+        a = 2 * math.pi * (k + rng.uniform(-0.2, 0.2)) / nb
+        d = R * rng.uniform(0.75, 0.95)
+        end = np.array((math.cos(a) * d, cy - R * rng.uniform(0.1, 0.35), math.sin(a) * d))
+        parts.append(_limb((0, trunk_h * 0.92, 0), end * (0.8, 1, 0.8) + (0, -R * 0.1, 0), 0.1, 0.05, C.BARK, 5))
+        blobs.append((tuple(end), R * rng.uniform(0.5, 0.65), 0.78))
+    parts += _crown(rng, blobs)
     m = merge(*parts)
     return m.ground(), {"shape": "cylinder", "radius": 0.24, "height": height}
 
@@ -196,8 +254,11 @@ def _tuft(rng, at, n=5, h=0.22, color=C.GRASS):
     {"seed": 9, "size": 1.8, "suffix": "large"},
 ])
 def rock(rng, size=1.0):
-    parts = [_rock(rng, size)]
-    parts += _pebbles(rng, int(2 + size * 3), size * 0.55, 0.05 + size * 0.03)
+    parts = [_stone(rng, size, flat=rng.uniform(0.6, 0.8))]
+    for _ in range(int(1 + size * 2)):
+        a = rng.uniform(0, 2 * math.pi); d = size * rng.uniform(0.55, 0.75)
+        sz = size * rng.uniform(0.12, 0.22)
+        parts.append(_stone(rng, sz, 0.6, cuts=6, moss=False).move(math.cos(a) * d, 0, math.sin(a) * d))
     if size >= 1.0:
         for k in range(2):
             a = rng.uniform(0, 2 * math.pi)
@@ -209,11 +270,10 @@ def rock(rng, size=1.0):
     {"seed": 10, "suffix": "a"}, {"seed": 11, "suffix": "b"},
 ])
 def rock_cluster(rng):
-    parts = [_rock(rng, 1.2)]
+    parts = [_stone(rng, 1.3, 0.7)]
     for k in range(int(rng.integers(3, 6))):
-        a = rng.uniform(0, 2 * math.pi); d = rng.uniform(0.6, 0.95)
-        parts.append(_rock(rng, rng.uniform(0.3, 0.6)).move(math.cos(a) * d, 0, math.sin(a) * d))
-    parts += _pebbles(rng, 6, 1.1)
+        a = rng.uniform(0, 2 * math.pi); d = rng.uniform(0.7, 1.0)
+        parts.append(_stone(rng, rng.uniform(0.3, 0.65), rng.uniform(0.55, 0.8)).move(math.cos(a) * d, 0, math.sin(a) * d))
     parts += _tuft(rng, (0.4, 0, -0.7), 6) + _tuft(rng, (-0.7, 0, 0.3), 5)
     return merge(*parts)
 
@@ -223,15 +283,12 @@ def rock_cluster(rng):
     {"seed": 12, "suffix": "a"}, {"seed": 13, "suffix": "b"}, {"seed": 14, "suffix": "c"},
 ])
 def bush(rng):
-    parts = []
-    n = int(rng.integers(5, 8))
-    for k in range(n):
-        r = rng.uniform(0.22, 0.42) if k else 0.45
-        a = rng.uniform(0, 2 * math.pi); d = rng.uniform(0.2, 0.42) if k else 0
-        parts.append(icosphere(r, 1).scale(1, 0.8, 1).jitter(rng, r * 0.12)
-                     .move(math.cos(a) * d, r * 0.62 + (0.08 if k == 0 else 0), math.sin(a) * d))
-    m = merge(*parts)
-    m = m.paint(lambda n, c: C.LEAF_LIGHT if n[1] > 0.55 else (C.LEAF_DARK if n[1] < -0.2 else C.LEAF))
+    blobs = [((0, 0.42, 0), 0.46, 0.8)]
+    for k in range(int(rng.integers(2, 4))):
+        a = 2 * math.pi * (k + rng.uniform(-0.2, 0.2)) / 3; d = rng.uniform(0.28, 0.4)
+        r = rng.uniform(0.26, 0.34)
+        blobs.append(((math.cos(a) * d, r * 0.75, math.sin(a) * d), r, 0.82))
+    m = merge(*_crown(rng, blobs))
     deco = []
     kind = rng.integers(0, 3)                         # 0: berries, 1: white blossoms, 2: plain with twigs
     cen = m.v[m.f].mean(1); nrm = m.face_normals()
