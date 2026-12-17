@@ -117,9 +117,11 @@ def write_glb(path, parts, name, extras, colorway="summer", rig=None):
                 "indices": acc(idx, 5123 if idx.dtype == np.uint16 else 5125, "SCALAR", 34963),
                 "material": kinds.index(kind)}
         if pi_ in ao_vals and not __import__("os").environ.get("LPK_NOAO"):
-            f = ao_vals[pi_][mesh.f].reshape(-1) ** 2.2          # vertex colours are linear
+            a = ao_vals[pi_][mesh.f].reshape(-1)
+            # painted look: occlusion cools towards blue instead of going grey (skylight bounce)
+            rgb = np.stack([a ** 1.2, a ** 1.0, a ** 0.65], 1) ** 2.2   # vertex colours are linear
             col = np.empty((n, 4), np.uint8)
-            col[:, :3] = np.clip(np.round(f * 255), 0, 255).astype(np.uint8)[:, None]
+            col[:, :3] = np.clip(np.round(rgb * 255), 0, 255).astype(np.uint8)
             col[:, 3] = 255
             prim["attributes"]["COLOR_0"] = acc(col, 5121, "VEC4", 34962, normalized=True)
         if kind == "water":
