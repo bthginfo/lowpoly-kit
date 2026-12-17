@@ -17,7 +17,7 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.13"
           cache: pip
       - run: pip install -r requirements.txt
 
@@ -64,7 +64,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.13"
       - run: pip install -r ../../requirements.txt && python ../../build.py > /dev/null
       - name: Software-Vulkan (lavapipe), CI-Runner haben keine GPU
         run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers

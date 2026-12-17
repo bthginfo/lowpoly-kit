@@ -12,6 +12,8 @@ import numpy as np
 from .palette import C
 from .geo import icosphere, lathe
 from .loft import Part, Skel, ring_xz, chain_rings, frame, TAU
+from .fuse import fuse
+from .geo import Mesh
 
 
 # ---------------------------------------------------------------------------- shared
@@ -743,7 +745,7 @@ def yak(o, rng):
     for sd in QUAD_LEGS:
         tails[f"leg_{sd}_lo"] = feet[sd]
     R = Rig(spec, tails)
-    P = R.part("fur", 2); S = R.part("soft", 1); H = R.part("hard")
+    P = R.part("fur", 2); LF = R.part("legfur", 2); S = R.part("soft", 1); H = R.part("hard")
 
     # --- body: hidden core + shingled rows of big locks over a front-heavy ellipsoid
     c0 = np.array((0, 0.8, -0.04)); rx, ry, rz = 0.5, 0.42, 0.62
@@ -920,7 +922,7 @@ def yak(o, rng):
                 rr = r + (0.02 if tooth else 0.0) + (0.012 if j % 2 else 0.0)
                 ro.append(np.array((cx, yy, cz)) + d * rr); ri.append(np.array((cx, yy, cz)) + d * (rr - (0.012 if tooth else 0.04)))
             Go.append(ro); Gi.append(ri)
-        P.solid(np.array(Go), np.array(Gi), fur, lb, closed=True, rim_color=SHADE)
+        LF.solid(np.array(Go), np.array(Gi), fur, lb, closed=True, rim_color=SHADE)
         f = feet[sd]
         for tx in (-1, 1):
             c = f + (tx * 0.055, 0.0, 0.02)
@@ -931,4 +933,18 @@ def yak(o, rng):
     tb = np.array((0, 0.92, -0.62))
     for x in (-0.05, 0.05, 0.0):
         _lock(P, tb + (x, 0, 0), (x, 0.3, -1), np.array((x, -1.0, -0.45)), 0.36, 0.12, fur, ["tail"], rng)
+    # --- melt the fur pieces into one mass and thin it out (Blender remesh + decimate)
+    legs_all = [f"leg_{sd}" for sd in QUAD_LEGS] + [f"leg_{sd}_lo" for sd in QUAD_LEGS]
+    for name, budget, bones in (("fur", 4200, ["body", "neck", "head", "tail"] + [f"leg_{sd}" for sd in QUAD_LEGS]), ("legfur", 900, legs_all)):
+        out = fuse(R.parts[name].mesh_only(), voxel=0.018, tris=budget)
+        if out is None:
+            continue
+        V, F = out
+        t = V[F]
+        nrm = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+        ny = nrm[:, 1] / (np.linalg.norm(nrm, axis=1) + 1e-12)
+        col = np.where(ny < -0.55, SHADE, WHITE)
+        NP = Part(R.skel)
+        NP.mesh(Mesh(V, F, col), bones, window=0.08)
+        R.parts[name] = NP
     return R.assemble()

@@ -448,6 +448,14 @@ GitHub-Release (zählt nicht gegen den Actions-Speicher).
 - Godot-Addon
 - mehr Kits
 
+### Hero-Modelle: verschmelzen und reduzieren (ab 0.15)
+
+Stilisierte Hero-Modelle wie der Yak werden erst aus Einzelteilen gebaut (Fell-Lagen, Büschel, Bart),
+dann verschmilzt `lpk/fuse.py` mit **Blender als Python-Modul** (`bpy`) alles zu einer geschlossenen
+Form (Voxel-Remesh) und reduziert sie auf ein Dreiecksbudget (Decimate). Das ergibt die großen,
+unregelmäßigen Facetten von gesculpteten und dann reduzierten Modellen. Gelenkgewichte werden danach
+neu berechnet. Ohne `bpy` läuft der Build trotzdem, die Hero-Teile bleiben dann unverschmolzen.
+
 ### Stil-Details (ab 0.12)
 
 - **Ambient Occlusion** wird pro Vertex gebacken und als `COLOR_0` gespeichert (Engines multiplizieren es automatisch). `LPK_NOAO=1` schaltet es ab.

@@ -242,6 +242,12 @@ class Part:
         self._faces(m.f + base, m.c)
         return self
 
+    def mesh_only(self):
+        """All faces as one geo.Mesh (positions, faces, colours) - e.g. to hand to fuse()."""
+        if not self.F:
+            return Mesh(np.zeros((0, 3)), np.zeros((0, 3), int), np.zeros(0, int))
+        return Mesh(np.concatenate(self.V), np.concatenate(self.F), np.concatenate(self.C))
+
     def paint(self, fn, prio_mask=None):
         """Recolour faces: fn(centroid, normal, colour) -> new colours."""
         if not self.F:
