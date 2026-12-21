@@ -210,6 +210,33 @@ def lock(pts, w, h, up, tip=0.12, belly=0.35, ridge=1.45):
         t, W, _, a, _, _ = frame(P)
         return a / W, t
     g.uv = uv
+
+    def blade(cuts=None):
+        """The same lock as a carved shard: four long planes that run into one point."""
+        q = spline(pts, 41); L_ = np.linalg.norm(np.diff(q, axis=0), axis=1).sum()
+        cuts = cuts or ((0.0, 0.16, 0.4, 0.7) if L_ > 0.33 else (0.0, 0.3, 0.66) if L_ > 0.07 else (0.0, 0.5))
+        uu = U_(np.linspace(0, 1, 41)); T = unit(np.gradient(q, axis=0))
+        k = math.sin(pts[-1][0] * 91.7 + pts[-1][1] * 57.3) * 0.28          # every ridge sits a little off centre
+        V, F, L = [], [], []
+        for t in cuts:
+            i = int(round(t * 40)); U = unit(uu[i] - (uu[i] @ T[i]) * T[i]); S = np.cross(T[i], U)
+            wd = w * (0.72 + 0.28 * min(t / belly, 1) if t < belly else math.cos((t - belly) / (1 - belly) * math.pi / 2) ** 0.75)
+            hh = min(h * 1.05, wd)
+            V += [q[i] - S * wd, q[i] + U * hh + S * wd * k, q[i] + S * wd, q[i] - U * hh * 0.45]
+        V.append(q[-1]); n = len(cuts)
+        for a in range(n):
+            for c_ in range(4):
+                p0, p1 = a * 4 + c_, a * 4 + (c_ + 1) % 4; r = len(L) and L[-1] + 1
+                if a < n - 1:
+                    F += [(p0, p1, p1 + 4), (p0, p1 + 4, p0 + 4)]; L += [r, r]
+                else:
+                    F.append((p0, p1, 4 * n)); L.append(r)
+        F += [(0, 2, 1), (0, 3, 2)]; L += [L[-1] + 1] * 2
+        V, F = np.array(V, float), np.array(F, int); t = V[F]
+        if np.einsum("ij,ij->i", t[:, 0] - V.mean(0), np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])).sum() < 0:
+            F = F[:, ::-1]
+        return V, F, np.array(L)
+    g.blade = blade
     return g
 
 
@@ -217,9 +244,11 @@ def lock(pts, w, h, up, tip=0.12, belly=0.35, ridge=1.45):
 class Piece:
     """One mesh of one material. add/cut in order; every added primitive belongs to a bone."""
 
-    def __init__(self, name, color, tris=600, res=0.007, rough=0.85, metal=0.0, paint=None, ao=True, slot=C.CREAM, planar=0.0, bump=None, strands=0, uv=1.0, edge=1.0):
+    def __init__(self, name, color, tris=600, res=0.007, rough=0.85, metal=0.0, paint=None, ao=True, slot=C.CREAM, planar=0.0, bump=None, strands=0, uv=1.0, edge=1.0, facets=0, sym=False, soft=0.2, density=2.6, compact=0.35, round_=0.005, snap=0.05):
         self.name, self.tris, self.res, self.rough, self.metal = name, tris, res, rough, metal
         self.color = rgb(color) if isinstance(color, str) else np.asarray(color, float)
+        self.facets, self.sym, self.soft, self.density, self.compact, self.round, self.reg = facets, sym, soft, density, compact, round_, None
+        self.shards, self.snap = True, snap
         self.bump, self.strands, self.uv, self.edge, self.bb = bump, strands, uv, edge, None
         self.paint, self.slot, self.ops, self.bones, self.ao, self.planar = paint, slot, [], {}, ao, planar
 
@@ -272,6 +301,31 @@ class Piece:
 
     # -- meshing
     def mesh(self, lo, hi):
+        """Vertices, faces, corner normals. Chiselled pieces: locks become carved shards, the rest planes."""
+        if not self.facets:
+            return self.mesh_field(lo, hi)
+        from . import chisel as ch
+        blades = [g for op, g, _ in self.ops if op == "add" and hasattr(g, "blade")] if self.shards else []
+        out = []
+        if len(blades) < sum(op == "add" for op, _, _ in self.ops):
+            ops = self.ops
+            self.ops = [o for o in ops if o[1] not in blades]
+            out.append(self.mesh_field(lo, hi)); self.ops = ops
+        n = 0
+        Vs, Fs, Ls, pn, pc = [], [], [], [], []
+        for V, F, L, a, b in out:
+            Vs.append(V); Fs.append(F); Ls.append(L); pn += list(a); pc += list(b); n += len(V)
+        for g in blades:
+            V, F, L = g.blade(); c, nn, ar = ch._faces(V, F)
+            Vs.append(V); Fs.append(F + n); Ls.append(L + len(pn)); n += len(V)
+            for r in range(L.max() + 1):
+                m = L == r; pn.append(unit((nn[m] * ar[m, None]).sum(0))); pc.append((c[m] * ar[m, None]).sum(0) / ar[m].sum())
+        V, F, L = np.round(np.concatenate(Vs), 6), np.concatenate(Fs), np.concatenate(Ls)
+        ok = ch._faces(V, F)[2] > 1e-8; F, L = F[ok], L[ok]; pn, pc = np.array(pn), np.array(pc)
+        self.bb = (V.min(0), V.max(0)); self.reg = (L, pn, pc, ch.borders(V, F, L))
+        return V, F, np.repeat(pn[L][:, None], 3, 1)
+
+    def mesh_field(self, lo, hi):
         lo, hi = V3(lo), V3(hi)
         # coarse pass: find where the surface is
         h = 0.03
@@ -285,6 +339,11 @@ class Piece:
         for _ in range(3):
             d = self.f(V); g = self.grad(V)
             V = V - (np.clip(d / ((g * g).sum(1) + 1e-6), -self.res, self.res))[:, None] * g
+        if self.facets:
+            from . import chisel as ch
+            V, F = thin(V, Q, max(1500, min(7000, self.facets * 45)))
+            V, F, lab, pn, pc = ch.chisel(V, F, self.facets, thin, self.sym, self.density, self.compact, self.snap)
+            return V, F, lab, pn, pc
         V, F = thin(V, Q, self.tris, self.planar)
         d = self.f(V); g = self.grad(V)
         V = V - (np.clip(d / ((g * g).sum(1) + 1e-6), -self.res, self.res))[:, None] * g
@@ -370,14 +429,15 @@ def surface_nets(f, lo, hi, h):
     return V, np.concatenate(quads)
 
 
-def thin(V, Q, tris, planar=0.0):
+def thin(V, Q, tris, planar=0.0, mirror=False):
     import bpy
     bpy.ops.wm.read_factory_settings(use_empty=True)
     me = bpy.data.meshes.new("clay"); me.from_pydata(V.tolist(), [], Q.tolist()); me.update()
     ob = bpy.data.objects.new("clay", me); bpy.context.collection.objects.link(ob)
     bpy.context.view_layer.objects.active = ob; ob.select_set(True)
-    if len(Q) * 2 > tris:
-        d = ob.modifiers.new("d", "DECIMATE"); d.ratio = tris / (len(Q) * 2); d.use_collapse_triangulate = True
+    have = len(Q) * (len(Q[0]) - 2)
+    if have > tris:
+        d = ob.modifiers.new("d", "DECIMATE"); d.ratio = tris / have; d.use_collapse_triangulate = True; d.use_symmetry = mirror; d.symmetry_axis = "X"
         bpy.ops.object.modifier_apply(modifier="d")
     if planar:
         d = ob.modifiers.new("p", "DECIMATE"); d.decimate_type = "DISSOLVE"; d.angle_limit = math.radians(planar)
@@ -394,6 +454,9 @@ def thin(V, Q, tris, planar=0.0):
 
 # ------------------------------------------------------------------ a figure made of pieces
 class Figure:
+    shadow = (0.42, 0.40, 0.52)          # painted shadows keep the colour of the thing, a touch cooler
+    ground = (0.86, 0.87, 0.97)
+
     def __init__(self, spec, lo, hi):
         self.spec, self.names, self.lo, self.hi, self.pieces = spec, [s[0] for s in spec], lo, hi, []
 
@@ -409,7 +472,25 @@ class Figure:
                     d[m] = np.minimum(d[m], p.f(P[m]))
         return d
 
-    def paint(self, k, P, N):
+    def carve(self, p, P, fi, T):
+        """Chiselled pieces: the normal is the plane's own, rounded over a few millimetres at its edges;
+        also returns how close each point is to a convex (+) or concave (-) edge."""
+        lab, pn, pc, nb = p.reg
+        r = lab[fi]; N = pn[r].copy(); rim = np.zeros(len(P))
+        for q in np.unique(r):
+            m = np.nonzero(r == q)[0]
+            for b, segs in nb.get(int(q), {}).items():
+                a, e = segs[:, 0], segs[:, 1] - segs[:, 0]
+                w = P[m][:, None] - a; t = np.clip((w * e).sum(-1) / ((e * e).sum(-1) + 1e-12), 0, 1)
+                d = np.linalg.norm(w - t[..., None] * e, axis=-1).min(1)
+                w = np.exp(-(d / p.round) ** 1.5); ang = math.acos(np.clip(pn[q] @ pn[b], -1, 1))
+                N[m] += w[:, None] * pn[b]
+                turn = float(sstep(0.2, 0.9, ang)); side = 1 if (pc[b] - pc[q]) @ pn[q] < 0 else -1
+                rim[m] = np.where(np.abs(rim[m]) > w * turn, rim[m], w * turn * side)
+        N = unit(N)
+        return unit(N * (1 - p.soft) + T * p.soft), rim, r
+
+    def paint(self, k, P, N, fi=None):
         """Texel colour of piece k at points P with normals N -> (rgb, roughness, metalness)."""
         from .texbake import vnoise
         p = self.pieces[k]
@@ -419,7 +500,8 @@ class Figure:
         tap = [[p.f(P + s * np.eye(3)[i] * e) for s in (-1, 1)] for i in range(3)]
         G = np.stack([b - a for a, b in tap], 1) / (2 * e)
         g2 = (G * G).sum(1) + 1e-6
-        P = P - np.clip(f0 / g2, -0.012, 0.012)[:, None] * G
+        P0 = P; lim = 0.03 if p.facets else 0.012
+        P = P - np.clip(f0 / g2, -lim, lim)[:, None] * G
         T = unit(G); T = np.where(((T * N).sum(1) > 0.15)[:, None], T, N)
         lap = (sum(a + b for a, b in tap) - 6 * f0) / (e * e) * p.edge
         crease = np.zeros(len(P))
@@ -433,43 +515,74 @@ class Figure:
             gb = np.clip(gb * 0.0022, -0.9, 0.9)
             T = unit(T - (gb - (gb * T).sum(1, keepdims=True) * T))
             crease = np.where(li < 0, 0, 1 - h0) * 0.34
+        if p.facets:
+            Tf = T; T, rim, reg = self.carve(p, P0, fi, T)
         if p.bump:                           # height in metres: folds, stitches, knit
             b0 = p.bump(P)
             gb = np.clip(np.stack([p.bump(P + np.eye(3)[i] * 0.001) - b0 for i in range(3)], 1) / 0.001, -1.2, 1.2)
             T = unit(T - (gb - (gb * T).sum(1, keepdims=True) * T))
         N = T
+        if p.facets:                         # painted on the plane, not on the hidden clay
+            Pa, Na = np.where((f0 < 0)[:, None], P, P0), Tf; P = P0
+        else:
+            Pa, Na = P, N
         col = np.tile(p.color, (len(P), 1))
         if p.paint:
             col = p.paint(P, N, col)
         # occlusion: how much closer is the nearest clay than the free distance along the normal
         occ = np.zeros(len(P))
         for h, w in ((0.012, 0.35), (0.03, 0.3), (0.06, 0.22), (0.11, 0.13)):
-            Q = P + N * h
+            Q = Pa + Na * h
             occ += w * np.clip(1 - np.minimum(self.scene(Q), np.maximum(Q[:, 1] + 0.004, 0)) / h, 0, 1)
         # curvature: light on edges, deeper colour in grooves
         if p.strands:
             col = col * (0.88 + 0.34 * np.where(li < 0, 0.2, tt))[:, None] * (1 + 0.1 * np.sin(li * 2.4))[:, None]
             col = col * (1 - crease[:, None] * np.array((0.8, 1.0, 1.1)))
         edge = np.clip((lap - 45) / 170, 0, 1); groove = np.clip((-lap - 15) / 110, 0, 1)
+        if p.facets:
+            _, pn, pc, _ = p.reg
+            edge = np.clip(rim, 0, 1) * 0.6; groove = np.clip(-rim, 0, 1) * 0.5
+            # every plane is one brush stroke: its own tone, lighter at the top end
+            ext = np.zeros(len(pn)); dy = P[:, 1] - pc[reg, 1]; np.maximum.at(ext, reg, np.abs(dy))
+            tone = ((np.sin(reg * 12.9898 + 4.1) * 43758.5453) % 1.0 - 0.5) * 0.09 + 0.075 * dy / (ext[reg] + 0.01)
+            col = col * (1 + tone)[:, None]
         sky = N[:, 1] * 0.5 + 0.5
         shade = np.clip(1 - 0.8 * occ, 0.25, 1) * (1 - 0.3 * groove)
         # shadows keep their colour: darker, more saturated, a touch cooler
         lum = col.mean(1, keepdims=True)
-        deep = np.clip(lum + (col - lum) * 1.25, 0, 1) * np.array((0.42, 0.40, 0.52))
+        deep = np.clip(lum + (col - lum) * 1.25, 0, 1) * np.array(self.shadow)
         col = deep + (col - deep) * shade[:, None]
-        col = col * (np.array((0.86, 0.87, 0.97)) + (np.array((1.05, 1.03, 0.98)) - np.array((0.86, 0.87, 0.97))) * sky[:, None])
+        col = col * (np.array(self.ground) + (np.array((1.05, 1.03, 0.99)) - np.array(self.ground)) * sky[:, None])
         n = vnoise(P, 9.0, 5) * 0.65 + vnoise(P, 28.0, 6) * 0.35
         col = col * (1 + 0.09 * (n - 0.5))[:, None]
         col = col + (1 - col) * (edge * 0.2)[:, None]
         return np.clip(col, 0, 1), np.full(len(P), p.rough), np.full(len(P), p.metal), T
 
+    def warp(self, V, J, W):
+        """Proportions of a toy: bones listed in self.grow swell around their joint, legs get shorter.
+        Applied to the finished mesh; painting still happens in the original pose."""
+        out = V.copy(); head = {n: V3(h) for n, _, h in self.spec}
+        for b, s in self.grow.items():
+            w = (W * (J == self.names.index(b))).sum(1)[:, None]
+            out += w * (V - head[b]) * (np.asarray(s, float) - 1)
+        return self.squat(out)
+
+    def squat(self, V):
+        V = np.array(V, float)
+        if self.legs:
+            a, b, k = self.legs; y = V[..., 1]
+            V[..., 1] = np.where(y < a, y, np.where(y < b, a + (y - a) * k, y - (b - a) * (1 - k)))
+        return V
+    grow, legs = {}, None
+
     def assemble(self):
-        parts, skins, nrms = [], [], []
+        parts, skins, nrms, rest = [], [], [], []
         for p in self.pieces:
             V, F, N = p.mesh(self.lo, self.hi)
             J, W = p.weights(V, self.names)
+            rest.append(V); V = self.warp(V, J, W)
             parts.append((Mesh(V, F, np.full(len(F), p.slot)), "palette")); skins.append((J[F], W[F])); nrms.append(N)
-        joints = [{"name": n, "parent": self.names.index(q) if q else -1, "head": tuple(h)} for n, q, h in self.spec]
+        joints = [{"name": n, "parent": self.names.index(q) if q else -1, "head": tuple(self.squat(V3(h)))} for n, q, h in self.spec]
         n = len(parts)
         return {"parts": parts, "rig": {"joints": joints, "part_skin": skins, "part_joints": [None] * n, "part_soft": [1] * n,
-                                        "part_tex": [512] * n, "part_normals": nrms, "part_uv": [p.uv for p in self.pieces], "paint": self.paint}}
+                                        "part_tex": [512] * n, "part_normals": nrms, "part_rest": rest, "part_region": [p.reg[0] if p.reg else None for p in self.pieces], "part_uv": [p.uv for p in self.pieces], "paint": self.paint}}

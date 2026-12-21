@@ -30,6 +30,7 @@ def villager(o=None):
                   belt="#5a3420", boots="#6b4128", sole="#33231b"), **(o or {}))
     J = {n: V3(h) for n, _, h in HUMAN}
     F = Figure(HUMAN, (-0.45, -0.02, -0.32), (0.45, 1.5, 0.34))
+    F.grow = {"head": 1.14, "hand_l": 1.3, "hand_r": 1.3, "foot_l": 1.18, "foot_r": 1.18}; F.legs = (0.16, 0.5, 0.76)
 
     # ---------------------------------------------------------------- head
     def face(P, N, col):
@@ -45,7 +46,7 @@ def villager(o=None):
         d = np.hypot(P[:, 0] - xx, (y - my) / np.sqrt(1 + (13 * xx) ** 2))
         t = (1 - sstep(0.0, 0.0042, d - 0.002 * (1 - (xx / 0.05) ** 2)))[:, None] * (z[:, None] > 0.05)
         return col * (1 - t) + rgb("#6a2a24") * t
-    head = F.piece("head", o["skin"], 1100, 0.006, rough=0.7, paint=face, uv=1.7)
+    head = F.piece("head", o["skin"], 1100, 0.006, rough=0.7, paint=face, uv=1.9, facets=54, sym=True, soft=0.3)
     head.add(ell((0, 1.125, -0.004), (0.145, 0.148, 0.146)), "head")
     head.add(ell((0, 1.035, 0.03), (0.112, 0.082, 0.104)), "head", 0.06)                       # jaw
     head.add(ell((0, 0.985, 0.062), (0.05, 0.03, 0.045)), "head", 0.04)                       # chin
@@ -57,7 +58,7 @@ def villager(o=None):
     head.add(cone((0, 1.105, 0.135), (0, 1.072, 0.164), 0.013, 0.0235), "head", 0.024)          # nose
     for sx, _ in SIDES:
         head.add(ell((sx * 0.018, 1.064, 0.153), (0.0135, 0.012, 0.015)), "head", 0.012)
-    head.add(cone((0, 0.88, -0.012), (0, 1.0, -0.006), 0.06, 0.055), "chest", 0.03)
+    head.add(cone((0, 0.88, -0.012), (0, 1.0, -0.006), 0.05, 0.05), "chest", 0.03)
     # smile: a groove with a darker line, corners pulled up
     hf = head.f
     mouth = [(x, 1.014 + 6.5 * x * x, 0) for x in (-0.05, -0.027, 0, 0.027, 0.05)]
@@ -73,7 +74,7 @@ def villager(o=None):
         e.add(ell(c - V3(0, 0, 0.004), (0.0205, 0.0295, 0.012), rot(0, sx * 16, 0)), "head")
         g = F.piece("glint", "#ffffff", 60, 0.002, rough=0.2, ao=False)
         g.add(ell(c + V3(0.007, 0.0115, 0.0068), (0.0062, 0.0072, 0.004)), "head")
-    brow = F.piece("brows", o["hair"], 150, 0.004, ao=False)
+    brow = F.piece("brows", o["hair"], 150, 0.004, ao=False, facets=8)
     for sx, pts in brows:
         brow.add(lock(pts, 0.0095, 0.01, (sx * 0.2, 0, 1), belly=0.35, ridge=2), "head")
 
@@ -81,8 +82,9 @@ def villager(o=None):
     def strands(P, N, col):
         t = sstep(1.12, 1.33, P[:, 1])[:, None]
         return col * (0.92 + 0.2 * t)
-    hair = F.piece("hair", o["hair"], 1700, 0.006, rough=0.6, paint=strands, strands=3.0, edge=0.3)
+    hair = F.piece("hair", o["hair"], 1700, 0.006, rough=0.6, paint=strands, facets=46)
     hair.add(ell((0, 1.135, -0.016), (0.163, 0.165, 0.158)), "head")
+    hair.add(ell((-0.045, 1.235, 0.02), (0.125, 0.085, 0.115), rot(0, 0, 14)), "head", 0.03)
     hair.cut(box((0, 1.05, 0.17), (0.126, 0.19, 0.13), 0.05, rot(-14, 0, 0)), 0.015)
     hair.cut(box((0, 0.93, -0.02), (0.3, 0.11, 0.3), 0.02, rot(10, 0, 0)), 0.02)
     for sx, _ in SIDES:
@@ -106,7 +108,7 @@ def villager(o=None):
         ([(-0.08, 1.27, -0.07), (-0.12, 1.21, -0.125), (-0.13, 1.1, -0.135), (-0.12, 1.0, -0.11)], 0.05, 0.034, (-0.6, 0.2, -0.8)),
         ([(0.0, 1.31, -0.05), (0.03, 1.352, -0.09), (0.05, 1.352, -0.145), (0.05, 1.32, -0.185)], 0.03, 0.026, (0, 0.8, -0.6)),
     ):
-        hair.add(lock(pts, w, h, up), "head", K)
+        hair.add(lock(pts, w * 1.22, h * 1.15, up), "head", K)
 
     # ---------------------------------------------------------------- shirt
     def folds(P):                            # soft creases towards elbow and waist
@@ -121,24 +123,24 @@ def villager(o=None):
         for sx, _ in SIDES:
             d = smin(d, ell((sx * 0.128, 0.85, -0.002), (0.062, 0.056, 0.062))(P), 0.05)
         return d
-    shirt = F.piece("shirt", o["shirt"], 1000, 0.007, bump=folds)
-    shirt.add(torso)
+    shirt = F.piece("shirt", o["shirt"], 1000, 0.007, facets=60, sym=True)
+    shirt.add(lambda P: torso(P) + 0.02 * sstep(0.0, 0.016, edge(P)))       # tucked in where the vest covers it
     shirt.bind("chest", ell((0, 0.82, 0), (0.16, 0.1, 0.11))).bind("spine", ell((0, 0.665, 0), (0.14, 0.06, 0.11))).bind("hips", ell((0, 0.56, 0), (0.14, 0.04, 0.11)))
     for sx, s in SIDES:
         a, b = J[f"upperarm_{s}"], J[f"forearm_{s}"]
         d = unit(b - a)
         shirt.add(cone(a + d * 0.01, b - d * 0.012, 0.058, 0.06), f"upperarm_{s}", 0.035)
         shirt.add(ell(b - d * 0.03 + V3(sx * 0.006, 0, -0.004), (0.064, 0.04, 0.062), rot(0, 0, sx * 24)), f"upperarm_{s}", 0.02)
-    cuffs = F.piece("cuffs", "#d9c9a6", 260, 0.006)
+    cuffs = F.piece("cuffs", "#d9c9a6", 260, 0.006, facets=11, sym=True)
     for sx, s in SIDES:
         a, b = J[f"upperarm_{s}"], J[f"forearm_{s}"]; d = unit(b - a)
-        cuffs.add(ring(b + d * 0.012, 0.041, 0.016, d, rh=0.02), f"upperarm_{s}")
+        cuffs.add(lambda P, c=b + d * 0.01, d=d: smax(np.linalg.norm((P - c) - ((P - c) @ d)[:, None] * d, axis=1) - 0.066, np.abs((P - c) @ d) - 0.02, 0.004), f"upperarm_{s}")
 
     # ---------------------------------------------------------------- forearms and hands
     def knuckles(P, N, col):
         k = np.exp(-((P[:, 1] - 0.455) / 0.028) ** 2)[:, None] * 0.28
         return col * (1 - k) + rgb("#e0705a") * k
-    arms = F.piece("arms", o["skin"], 1150, 0.0055, rough=0.7, paint=knuckles)
+    arms = F.piece("arms", o["skin"], 1150, 0.0055, rough=0.7, paint=knuckles, facets=74, sym=True)
     for sx, s in SIDES:
         e, w = J[f"forearm_{s}"], J[f"hand_{s}"]
         fa, hd = f"forearm_{s}", f"hand_{s}"
@@ -157,9 +159,9 @@ def villager(o=None):
     def opening(P):                        # > 0 inside the front gap
         w = 0.028 + 0.075 * sstep(0.7, 0.9, P[:, 1]) + 0.02 * sstep(0.68, 0.58, P[:, 1])
         return np.where(P[:, 2] > 0, np.abs(P[:, 0]) - w, 0.2)
-    holes = [cone(J[f"upperarm_{s}"] + V3(-sx * 0.004, 0.012, 0), J[f"upperarm_{s}"] + V3(sx * 0.12, -0.06, 0), 0.068, 0.09) for sx, s in SIDES]
+    holes = [cone(J[f"upperarm_{s}"] + V3(-sx * 0.004, 0.012, 0), J[f"upperarm_{s}"] + V3(sx * 0.12, -0.06, 0), 0.062, 0.086) for sx, s in SIDES]
     hem = lambda P: P[:, 1] - 0.618 + 0.02 * sstep(0.0, 0.1, P[:, 2]) * (1 - sstep(0.02, 0.09, np.abs(P[:, 0])))
-    neck = ell((0, 0.955, -0.005), (0.088, 0.07, 0.085))
+    neck = ell((0, 0.955, -0.005), (0.08, 0.066, 0.08))
 
     def edge(P):
         return np.minimum.reduce([opening(P), hem(P), neck(P)] + [h(P) for h in holes])
@@ -173,21 +175,21 @@ def villager(o=None):
         col = col * (1 - 0.35 * np.exp(-((e - 0.0225) / 0.0016) ** 2))[:, None]
         t = (1 - sstep(0.0125, 0.0155, e))[:, None]
         return col * (1 - t) + rgb(o["trim"]) * t
-    vest = F.piece("vest", o["vest"], 1150, 0.006, rough=0.75, paint=trim, uv=1.35, bump=seam)
-    vest.add(lambda P: np.abs(torso(P) - 0.0125) - 0.0105)
-    vest.keep(lambda P: -edge(P), 0.012)
+    vest = F.piece("vest", o["vest"], 1150, 0.006, rough=0.75, paint=trim, uv=1.35, facets=66, sym=True, bump=seam, snap=0.012, density=3.2)
+    vest.add(lambda P: torso(P) - 0.023)                          # a full body, the shirt fills the opening
+    vest.keep(lambda P: -edge(P), 0.004)
     vest.bind("chest", ell((0, 0.82, 0), (0.16, 0.1, 0.11))).bind("spine", ell((0, 0.655, 0), (0.14, 0.06, 0.11)))
     but = F.piece("buttons", "#e8b445", 130, 0.004, rough=0.35, metal=0.5)
     for y in (0.735, 0.69, 0.645):
         z = front(torso, 0.05, y)
-        but.add(ell((0.052, y, z + 0.024), (0.0105, 0.0105, 0.006)), "chest" if y > 0.7 else "spine")
+        but.add(ell((0.056, y, z + 0.029), (0.0105, 0.0105, 0.006)), "chest" if y > 0.7 else "spine")
 
     # ---------------------------------------------------------------- neckerchief
     def dots(P, N, col):
         a = np.arctan2(P[:, 0], P[:, 2]) * 11; b = P[:, 1] * 95
         t = sstep(0.66, 0.8, np.cos(a) * np.cos(b))[:, None]
         return col * (1 - t) + rgb("#f3e3c4") * t
-    sc = F.piece("scarf", o["scarf"], 620, 0.006, paint=dots, uv=1.5)
+    sc = F.piece("scarf", o["scarf"], 620, 0.006, paint=dots, uv=1.5, facets=56)
     sc.add(ring((0, 0.918, 0.0), 0.07, 0.024, (0, 1, -0.22), (1.05, 1.05), rh=0.028), "chest")
     sc.add(ring((0, 0.9, 0.004), 0.084, 0.02, (0, 1, -0.3), (1.08, 1.02), rh=0.022), "chest", 0.008)
     sc.add(ell((0.012, 0.878, 0.106), (0.026, 0.024, 0.02)), "chest", 0.008)
@@ -212,7 +214,7 @@ def villager(o=None):
                 rim = inb & (m > 0.024) & (m < 0.0285) & (np.sin((q[:, 0] + q[:, 1]) * 330) > 0)
                 col = np.where(inb[:, None], rgb("#b5834a"), col); col = np.where(rim[:, None], rgb("#f0dcae"), col)
         return col
-    tr = F.piece("trousers", o["trousers"], 950, 0.007, paint=pants, uv=1.1, bump=creases)
+    tr = F.piece("trousers", o["trousers"], 950, 0.007, paint=pants, uv=1.1, facets=32, sym=True)
     tr.add(ell((0, 0.55, 0.004), (0.142, 0.075, 0.116)), "hips")
     for sx, s in SIDES:
         a, b, c = J[f"thigh_{s}"], J[f"shin_{s}"], J[f"foot_{s}"]
@@ -221,19 +223,20 @@ def villager(o=None):
         tr.add(cone(b, V3(b[0] * 0.4 + c[0] * 0.6, 0.215, 0), 0.058, 0.066), f"shin_{s}", 0.02)
         tr.add(ell((c[0] - 0.001, 0.222, -0.004), (0.073, 0.034, 0.073)), f"shin_{s}", 0.025)   # baggy over the boot
     tr.cut(box((0, 0.36, 0), (0.0045, 0.115, 0.2), 0.004), 0.02)
-    belt = F.piece("belt", o["belt"], 420, 0.006, rough=0.55)
-    belt.add(lambda P: smax(np.abs(torso(P) - 0.007) - 0.0125, np.abs(P[:, 1] - 0.582 - 0.012 * (-P[:, 2] / 0.12)) - 0.026, 0.008), "hips")
-    belt.add(box((0.128, 0.548, 0.066), (0.03, 0.036, 0.022), 0.012, rot(0, 58, 0)), "hips", 0.0)  # pouch
-    belt.add(box((0.134, 0.569, 0.071), (0.034, 0.018, 0.024), 0.01, rot(0, 58, 0)), "hips", 0.0)
-    bz = front(torso, 0, 0.578) + 0.026
+    belt = F.piece("belt", o["belt"], 420, 0.006, rough=0.55, facets=22)
+    belt.add(lambda P: smax(torso(P) - 0.018, np.abs(P[:, 1] - 0.58) - 0.025, 0.004), "hips")
+    pouch = F.piece("pouch", o["belt"], 300, 0.005, rough=0.55, facets=24)
+    pouch.add(box((0.128, 0.548, 0.066), (0.032, 0.038, 0.024), 0.004, rot(0, 58, 0)), "hips", 0.0)
+    pouch.add(box((0.134, 0.569, 0.071), (0.037, 0.019, 0.029), 0.004, rot(0, 58, 0)), "hips", 0.0)
+    bz = front(torso, 0, 0.578) + 0.03
     bk = F.piece("buckle", "#e8b445", 190, 0.004, rough=0.32, metal=0.55)
     bk.add(box((0, 0.577, bz), (0.031, 0.027, 0.008), 0.005), "hips").cut(box((0, 0.577, bz + 0.006), (0.018, 0.0145, 0.016), 0.003))
     bk.add(box((0.004, 0.577, bz + 0.004), (0.021, 0.0035, 0.005), 0.0025), "hips")
     bk.add(ell((0.156, 0.553, 0.081), (0.008, 0.008, 0.008)), "hips")
 
     # ---------------------------------------------------------------- boots
-    bt = F.piece("boots", o["boots"], 1000, 0.0065, rough=0.6)
-    sl = F.piece("soles", o["sole"], 300, 0.007, rough=0.8, uv=0.6)
+    bt = F.piece("boots", o["boots"], 1000, 0.0065, rough=0.6, facets=34, sym=True)
+    sl = F.piece("soles", o["sole"], 300, 0.007, rough=0.8, uv=0.6, facets=18, sym=True)
     for sx, s in SIDES:
         c = J[f"foot_{s}"]; x = c[0]; R = rot(0, sx * 9, 0); ft, sh = f"foot_{s}", f"shin_{s}"
         at = lambda dx, y, dz: V3(x, 0, 0) + R @ V3(sx * dx, y, dz)
@@ -263,6 +266,7 @@ def horse(o=None):
     for l in QUAD_LEGS:
         spec.append((f"leg_{l}_lo", f"leg_{l}", tuple(low[l])))
     F = Figure(spec, (-0.5, -0.02, -0.95), (0.5, 1.65, 1.1))
+    F.grow = {"head": 1.2, **{f"leg_{l}_lo": (1.22, 1, 1.22) for l in QUAD_LEGS}}; F.legs = (0.16, 0.5, 0.66)
 
     # head frame: hc = poll, the face points down and forward
     hc = V3(0, 1.2, 0.545); d = unit(V3(0, -0.62, 0.78)); up = unit(V3(0, 0.78, 0.62)); X = V3(1, 0, 0)
@@ -278,13 +282,14 @@ def horse(o=None):
         muz = sstep(0.27, 0.33, q[:, 2] + 0.12 * np.abs(q[:, 0])) * (P[:, 1] > 0.75) * (P[:, 2] > 0.6)
         t = np.maximum(blz, muz)[:, None]
         col = col * (1 - t) + rgb(o["white"]) * t
-        pk = np.exp(-(((np.abs(q[:, 0]) - 0.045) / 0.035) ** 2 + ((q[:, 2] - 0.375) / 0.035) ** 2))[:, None] * 0.6 * (P[:, 2:3] > 0.6)
+        pk = np.exp(-(((np.abs(q[:, 0]) - 0.045) / 0.035) ** 2 + ((q[:, 2] - 0.375) / 0.035) ** 2))[:, None] * 0.35 * (P[:, 2:3] > 0.6)
         col = col * (1 - pk) + rgb(o["nose"]) * pk
-        nl = np.exp(-(((np.abs(q[:, 0]) - 0.06) / 0.013) ** 2 + ((q[:, 1] - 0.04) / 0.017) ** 2 + ((q[:, 2] - 0.39) / 0.022) ** 2))
+        nl = 1 - sstep(0.85, 1.1, np.abs(np.abs(q[:, 0]) - 0.052) / 0.015 + np.abs(q[:, 1] - 0.036 - 0.3 * (np.abs(q[:, 0]) - 0.052)) / 0.026 + 3 * (q[:, 2] < 0.33))
         ml = (1 - sstep(0.0015, 0.0045, np.abs(q[:, 1] + 0.044 - 0.25 * np.maximum(0.33 - q[:, 2], 0)))) * sstep(0.27, 0.3, q[:, 2]) * (P[:, 2] > 0.6)
         t = np.clip(nl * 0.9 + ml * 0.75, 0, 1)[:, None]
         return col * (1 - t) + rgb("#5a342c") * t
-    b = F.piece("coat", o["coat"], 2800, 0.0095, rough=0.75, paint=coatpaint)
+    b = F.piece("coat", o["coat"], 2800, 0.0095, rough=0.75, paint=coatpaint, facets=88, sym=True, soft=0.12)
+    ears = {}
     b.add(ell((0, 0.665, -0.01), (0.235, 0.225, 0.40)), "body")
     b.add(ell((0, 0.685, 0.24), (0.225, 0.235, 0.215)), "body", 0.08)
     b.add(ell((0, 0.715, -0.27), (0.238, 0.215, 0.225)), "body", 0.08)
@@ -305,6 +310,9 @@ def horse(o=None):
         e0 = at(sx * 0.064, 0.075, -0.02)
         b.add(lock([e0, e0 + V3(sx * 0.03, 0.075, 0.0), e0 + V3(sx * 0.03, 0.17, 0.012)], 0.043, 0.032, V3(sx * -0.4, 0.1, -1), belly=0.45, ridge=2), "head", 0.015)
         b.cut(lock([e0 + V3(sx * 0.012, 0.03, 0.032), e0 + V3(sx * 0.034, 0.08, 0.034), e0 + V3(sx * 0.032, 0.145, 0.032)], 0.024, 0.02, V3(sx * -0.4, 0.1, -1), belly=0.45, ridge=2), 0.008)
+        ie = ears.setdefault("p", None) or F.piece("inner_ear", o["dark"], 60, 0.005, facets=8)
+        ears["p"] = ie
+        ie.add(lock([e0 + V3(sx * 0.01, 0.045, 0.024), e0 + V3(sx * 0.031, 0.09, 0.03), e0 + V3(sx * 0.03, 0.148, 0.02)], 0.026, 0.012, V3(sx * 0.35, 0.1, 1), belly=0.45), "head")
     # mouth line
     b.cut(tube([at(-0.085, -0.045, 0.285), at(-0.066, -0.043, 0.37), at(0, -0.04, 0.42), at(0.066, -0.043, 0.37), at(0.085, -0.045, 0.285)], [0.004, 0.006, 0.006, 0.006, 0.004]), 0.008)
     for l in QUAD_LEGS:
@@ -327,15 +335,15 @@ def horse(o=None):
         def iris(P, N, col, c=c):
             t = sstep(c[1], c[1] - 0.032, P[:, 1])[:, None]; return col * (1 - t) + rgb("#7a4526") * t
         e = F.piece("eye", "#1a1210", 200, 0.005, rough=0.15, paint=iris, ao=False)
-        e.add(ell(c, (0.029, 0.034, 0.014), Re), "head")
+        e.add(ell(c, (0.03, 0.035, 0.014), Re), "head")
         g = F.piece("glint", "#ffffff", 60, 0.0025, rough=0.2, ao=False)
         g.add(ell(c + n * 0.0115 + Re @ V3(0.008, 0.013, 0), (0.0085, 0.0095, 0.005), Re), "head")
         lid = F.piece("lid", o["dark"], 100, 0.005, ao=False)
         lid.add(lock([c + Re @ V3(-0.036, 0.012, 0.003), c + Re @ V3(0.0, 0.037, 0.008), c + Re @ V3(0.037, 0.016, 0.002)], 0.009, 0.01, n, belly=0.5, ridge=2), "head")
 
     # hooves and feathering
-    hv = F.piece("hooves", o["hoof"], 420, 0.008, rough=0.5)
-    ft = F.piece("feather", o["white"], 1500, 0.0075, strands=2.5, edge=0.3, paint=lambda P, N, c: c * (0.9 + 0.1 * sstep(0.03, 0.2, P[:, 1]))[:, None])
+    hv = F.piece("hooves", o["hoof"], 420, 0.008, rough=0.5, facets=44)
+    ft = F.piece("feather", o["white"], 1500, 0.0075, facets=60, paint=lambda P, N, c: c * (0.9 + 0.1 * sstep(0.03, 0.2, P[:, 1]))[:, None])
     for l in QUAD_LEGS:
         g = foot[l]; lo_ = f"leg_{l}_lo"
         hv.add(lambda P, a=g + V3(0, 0.0, 0.016), b2=g + V3(0, 0.12, -0.006): smax(cone(a, b2, 0.088, 0.055)(P), np.abs(P[:, 1] - 0.042) - 0.042, 0.012), lo_)
@@ -349,7 +357,7 @@ def horse(o=None):
     def manepaint(P, N, col):
         t = (0.5 + 0.5 * N[:, 1])[:, None]
         return col * (0.86 + 0.14 * t) * (1 - 0.1 * (1 - t) * np.array((0, 0.4, 1)))
-    mn = F.piece("mane", o["mane"], 2100, 0.009, rough=0.7, paint=manepaint, strands=3.5, edge=0.3)
+    mn = F.piece("mane", o["mane"], 2100, 0.009, rough=0.7, paint=manepaint, facets=60)
     crest = spline_pts = [(0, 0.95, 0.19), (0, 1.12, 0.295), (0, 1.27, 0.40), (0, 1.335, 0.51)]
     mn.add(tube(crest, [0.03, 0.05, 0.052, 0.04]), ["neck"])
     from .clay import spline
@@ -365,15 +373,15 @@ def horse(o=None):
         mn.add(lock([at(x0, 0.13, -0.06), at((x0 + x1) / 2, 0.165, 0.0), at(x1, 0.135, 0.08), at(x1 * 1.15, 0.098, L)], 0.042, 0.032, [up, up, up, up], belly=0.45), "head", 0.006)
     tb = V3(0, 0.85, -0.455)
     mn.add(ell(tb + V3(0, -0.005, 0.0), (0.05, 0.045, 0.06)), "tail", 0.01)
-    for x, z, L, w in ((0, -0.05, 0.62, 0.07), (0.05, 0.0, 0.54, 0.06), (-0.05, 0.0, 0.56, 0.06), (0.028, -0.085, 0.47, 0.055), (-0.03, -0.09, 0.5, 0.055)):
+    for x, z, L, w in ((0, -0.03, 0.62, 0.1), (0.06, 0.01, 0.5, 0.08), (-0.06, 0.01, 0.54, 0.08), (0.04, -0.075, 0.4, 0.075), (-0.035, -0.08, 0.46, 0.075)):
         mn.add(lock([tb + V3(0, 0, 0.02), tb + V3(x * 0.7, 0.0, -0.09 + z * 0.4), tb + V3(x * 1.4, -L * 0.5, -0.145 + z), tb + V3(x * 1.1, -L, -0.09 + z * 1.2)], w, w * 0.62, [(0, 1, 0), (x * 5, 0.8, -0.8), (x * 9, 0, -1), (x * 9, 0, -1)], belly=0.6), "tail", 0.006)
 
     # halter: straps that hug the head because they are cut from its own field
-    ht = F.piece("halter", o["leather"], 700, 0.007, rough=0.55)
+    ht = F.piece("halter", o["leather"], 700, 0.007, rough=0.55, facets=110)
     hd = lambda P: (P - hc) @ Rh
     bald = Piece("bald", o["coat"]); bald.ops = [x for x in b.ops if not hasattr(x[1], "uv")]     # straps ignore the ears
     body = bald.f
-    strap = lambda P: np.abs(body(P) - 0.004) - 0.0085
+    strap = lambda P: np.abs(body(P) - 0.006) - 0.0115
     def halter(P):
         q = hd(P); t = np.clip((q[:, 2] + 0.03) / 0.25, 0, 1)
         nose = np.abs(q[:, 2] - 0.222) - 0.0155
@@ -388,6 +396,6 @@ def horse(o=None):
     br = F.piece("rings", "#eab84a", 260, 0.005, rough=0.3, metal=0.55)
     for sx in (-1, 1):
         c = at(sx * 0.1, 0.006, 0.222)
-        c = c - unit(V3(sx, 0, 0)) * float(body(c[None])[0]) + V3(sx * 0.014, 0, 0)
+        c = c - unit(V3(sx, 0, 0)) * float(body(c[None])[0]) + V3(sx * 0.023, 0, 0)
         br.add(ring(c, 0.021, 0.0062, (1, 0, 0)), "head")
     return F.assemble()

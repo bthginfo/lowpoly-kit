@@ -214,10 +214,19 @@ def write_glb(path, parts, name, extras, colorway="summer", rig=None, finish=Tru
             m_ = parts[i][0]
             vs.append(m_.v); fs.append(m_.f + off); cs.append(m_.c); off += len(m_.v)
         V_, F_, C_ = np.concatenate(vs), np.concatenate(fs), np.concatenate(cs)
-        U_ = V_
+        U_ = V_; planes = None
+        if painter and rig.get("part_region"):
+            planes, base_ = [], 0
+            for i in paint_idx:
+                r_ = rig["part_region"][cnrm[i][1]]
+                planes.append(np.full(len(parts[i][0].f), -1) if r_ is None else r_ + base_)
+                base_ += 0 if r_ is None else int(r_.max()) + 1
+            planes = np.concatenate(planes)
         if painter and rig.get("part_uv"):      # more texels for faces and trims, fewer for soles
             U_ = np.concatenate([parts[i][0].v * rig["part_uv"][cnrm[i][1]] for i in paint_idx])
-        uv_all = texbake.unwrap(U_, F_, margin=0.002 if painter else 0.004)
+        if painter and rig.get("part_rest"):   # painted in the modelling pose
+            V_ = np.concatenate([rig["part_rest"][cnrm[i][1]] for i in paint_idx])
+        uv_all = texbake.unwrap(U_, F_, margin=0.004, tight=bool(painter), planes=planes)
         if uv_all is not None:
             hero_req = max(ctex[i] for i in paint_idx) >= 512        # explicit hero parts may get a large atlas
             size = 1024 if (hero_req and len(F_) > 4500) else 512 if (hero_req or len(F_) > 2500) else 256

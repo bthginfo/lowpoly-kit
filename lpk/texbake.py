@@ -18,7 +18,7 @@ from scipy import ndimage
 from . import palette
 
 
-def unwrap(v, f, margin=0.02):
+def unwrap(v, f, margin=0.02, tight=False, planes=None):
     """Per-corner UVs (len(f)*3, 2) from Blender's Smart UV Project, or None without bpy."""
     try:
         import bpy
@@ -35,6 +35,24 @@ def unwrap(v, f, margin=0.02):
     bpy.ops.object.mode_set(mode="EDIT")
     bpy.ops.mesh.select_all(action="SELECT")
     bpy.ops.uv.smart_project(angle_limit=math.radians(50), island_margin=margin, area_weight=0.0, scale_to_bounds=True)
+    if tight:                              # same texel size everywhere, islands nested into each other
+        bpy.ops.mesh.select_all(action="SELECT")
+        bpy.ops.uv.smart_project(angle_limit=math.radians(60), island_margin=0.0, area_weight=0.3, scale_to_bounds=False)
+        if planes is not None:             # a plane is its own island: its normals belong to it alone
+            bpy.ops.object.mode_set(mode="OBJECT")
+            v_, lay = np.asarray(v, float), me.uv_layers.active.data
+            for r in np.unique(planes[planes >= 0]):
+                fs = np.nonzero(planes == r)[0]; t = v_[np.asarray(f)[fs]]
+                n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]).sum(0); n /= np.linalg.norm(n) + 1e-15
+                a = np.cross(n, np.eye(3)[int(np.abs(n).argmin())]); a /= np.linalg.norm(a); b = np.cross(n, a)
+                off = (r * 7.31, r * 0.0)
+                for fi in fs:
+                    for li in me.polygons[int(fi)].loop_indices:
+                        q = v_[me.loops[li].vertex_index]; lay[li].uv = (q @ a + off[0], q @ b + off[1])
+            bpy.ops.object.mode_set(mode="EDIT"); bpy.ops.mesh.select_all(action="SELECT")
+        bpy.ops.uv.select_all(action="SELECT")
+        bpy.ops.uv.average_islands_scale()
+        bpy.ops.uv.pack_islands(udim_source="CLOSEST_UDIM", rotate=True, rotate_method="ANY", scale=True, margin_method="FRACTION", margin=margin, shape_method="CONCAVE")
     bpy.ops.object.mode_set(mode="OBJECT")
     uvl = me.uv_layers.active.data
     uv = np.zeros((len(f) * 3, 2))
@@ -170,13 +188,19 @@ def bake_field(v, f, uv, size, groups, painter):
         X, Y = xs + 0.5, ys + 0.5
         l0 = ((b[1] - c[1]) * (X - c[0]) + (c[0] - b[0]) * (Y - c[1])) / d
         l1 = ((c[1] - a[1]) * (X - c[0]) + (a[0] - c[0]) * (Y - c[1])) / d
-        L = np.stack([l0, l1, 1 - l0 - l1], -1); m = L.min(-1)
+        L = np.stack([l0, l1, 1 - l0 - l1], -1)
+        # distance to the triangle's sides in texels (not in shares of the triangle: slivers would win)
+        hs = np.array([abs(d) / max(np.linalg.norm(p - q), 1e-9) for p, q in ((b, c), (c, a), (a, b))])
+        m = (L * hs).min(-1)
         # one texel of overlap on every side (evaluated outside the triangle: same surface, no bleed)
-        hgt = abs(d) / max(np.linalg.norm(a - b), np.linalg.norm(b - c), np.linalg.norm(c - a))
-        ok = (m > -1.2 / max(hgt, 0.5)) & (m > best[ys, xs])
+        if hs.min() < 0.05:
+            continue
+        ok = (m > -2.0) & (m > best[ys, xs])
         yy, xx = ys[ok], xs[ok]
-        tri[yy, xx] = ti; bary[yy, xx] = np.clip(L[ok], -0.5, 1.5); best[yy, xx] = np.minimum(m[ok], 0)
+        tri[yy, xx] = ti; bary[yy, xx] = L[ok]; best[yy, xx] = np.minimum(m[ok], 0)
     ok = tri >= 0
+    if __import__("os").environ.get("LPK_VERBOSE"):
+        print("atlas filled", round(float(ok.mean()), 2))
     ti = tri[ok]; L = bary[ok]
     P = np.einsum("nk,nkd->nd", L, T[ti]); N = np.einsum("nk,nkd->nd", L, NN[ti])
     N /= np.linalg.norm(N, axis=1, keepdims=True) + 1e-12
@@ -196,10 +220,11 @@ def bake_field(v, f, uv, size, groups, painter):
     Bt = np.cross(N, Tt) * sg[ti][:, None]
     nmap = np.zeros((len(P), 3)); nmap[:, 2] = 1
     col = np.zeros((len(P), 3)); mrt = np.zeros((len(P), 3)); mrt[:, 0] = 1
+    start = {int(k): int(np.argmax(PI == k)) for k in np.unique(PI)}      # first face of every piece
     for k in np.unique(PI):
         s = PI[ti] == k
         if s.any():
-            col[s], mrt[s, 1], mrt[s, 2], tn = painter(int(k), P[s], N[s])
+            col[s], mrt[s, 1], mrt[s, 2], tn = painter(int(k), P[s], N[s], ti[s] - start[k])
             M = np.stack([Tt[s], Bt[s], N[s]], 2)                     # columns; solve tn = M @ n
             n_ = np.linalg.solve(M + np.eye(3) * 1e-9, tn[..., None])[..., 0]
             n_[:, 2] = np.maximum(n_[:, 2], 0.05); nmap[s] = n_ / np.linalg.norm(n_, axis=1, keepdims=True)
