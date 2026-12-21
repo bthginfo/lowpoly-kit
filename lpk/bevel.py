@@ -16,8 +16,19 @@ def _components(n, F):
     return connected_components(coo_matrix((np.ones(len(a)), (a, b)), shape=(n, n)), directed=False)[1]
 
 
+def inside(P, T):
+    """Is each point inside any of the solids? (winding number over all triangles)"""
+    out = np.zeros(len(P), np.float32); step = max(1, int(3e6 // max(len(T), 1)))
+    for i in range(0, len(P), step):
+        a = (T[None, :, 0] - P[i:i + step, None]).astype(np.float32); b = (T[None, :, 1] - P[i:i + step, None]).astype(np.float32); c = (T[None, :, 2] - P[i:i + step, None]).astype(np.float32)
+        la, lb, lc = (np.sqrt((x * x).sum(-1)) for x in (a, b, c))
+        num = (a * np.cross(b, c)).sum(-1); den = la * lb * lc + (a * b).sum(-1) * lc + (b * c).sum(-1) * la + (c * a).sum(-1) * lb
+        out[i:i + step] = np.arctan2(num, den).sum(1) / (2 * math.pi)
+    return out > 0.5
+
+
 def width(size):
-    return 0.017 * max(size, 0.05) ** 0.55
+    return min(0.017 * max(size, 0.05) ** 0.55, 0.042)
 
 
 def bevel(mesh, b, tile=False, budget=1.3, sharp=30.0, strict=False):
@@ -48,6 +59,13 @@ def bevel(mesh, b, tile=False, budget=1.3, sharp=30.0, strict=False):
             sel &= ~((np.abs(a0[:, 1] - y) < 2e-3) & (np.abs(a1[:, 1] - y) < 2e-3) & (np.abs((a0 - a1)[:, 1]) < 1e-4) & ((np.abs(a0[:, 0]) > 0.9) | (np.abs(a0[:, 2]) > 0.9)))
     else:                                                      # the edge that stands on the ground stays
         sel &= ~((np.abs(a0[:, 1] - lo[1]) < 2e-3) & (np.abs(a1[:, 1] - lo[1]) < 2e-3) & (lo[1] > -0.05))
+    if not sel.any():
+        return None
+    # where another solid carries the same face on (panels round a window, stacked blocks flush with each
+    # other) or the edge is buried, a chamfer would only draw a false joint
+    k = np.nonzero(sel)[0]; mid = (a0[k] + a1[k]) / 2; d = max(0.25 * b, 0.003); n0, n1 = fn[f0[k]], fn[f1[k]]
+    joint = inside(np.concatenate([mid + n1 * d - n0 * d, mid + n0 * d - n1 * d]), V[F])
+    sel[k[joint[:len(k)] | joint[len(k):]]] = False
     if not sel.any():
         return None
     comp = _components(len(V), F); ce = comp[e[:, 0]]

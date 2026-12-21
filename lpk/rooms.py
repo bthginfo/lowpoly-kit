@@ -527,10 +527,10 @@ def room_pillar(theme, seed=0):
     rng = np.random.default_rng(seed)
     P = PL / 2
     if theme == "cozy":
-        return merge(slab(-P, P, 0, H, -P, P, C.WALL), slab(-0.12, 0.12, 0, H, -0.12, 0.12, C.TRIM).move(0, 0, 0),
+        return merge(slab(-P, P, 0, H - 0.02, -P, P, C.WALL), slab(-0.12, 0.12, 0, H - 0.03, -0.12, 0.12, C.TRIM),
                      slab(-P - 0.01, P + 0.01, 0, 0.1, -P - 0.01, P + 0.01, C.TRIM_DARK), slab(-P - 0.02, P + 0.02, 2.75, H, -P - 0.02, P + 0.02, C.TRIM))
     if theme == "hall":
-        return merge(slab(-P, P, 0, H, -P, P, C.WALL_DARK), _column(0, 0.0, H, 0, 0.17, C.TRIM),
+        return merge(slab(-P, P, 0, H, -P, P, C.WALL_DARK), _column(0, 0.0, H - 0.02, 0, 0.17, C.TRIM),
                      slab(-P - 0.04, P + 0.04, 0, 0.35, -P - 0.04, P + 0.04, C.PLINTH))
     if theme == "riad":
         parts = [slab(-P, P, 0, H, -P, P, C.WALL), _column(0, 0, H - 0.2, 0, 0.14, C.CREAM)]
@@ -538,7 +538,7 @@ def room_pillar(theme, seed=0):
             parts.append(cylinder(0.205, 0.205, 0.06, 8, C.ACCENT if int(y * 10) % 2 else C.ACCENT_DARK).move(0, y, 0))
         return merge(*parts)
     if theme == "washitsu":
-        return merge(slab(-P, P, 0, H, -P, P, C.WALL), slab(-0.1, 0.1, 0, H, -0.1, 0.1, C.TRIM).move(0, 0, 0))
+        return merge(slab(-P, P, 0, H, -P, P, C.WALL), slab(-0.1, 0.1, 0, H - 0.02, -0.1, 0.1, C.TRIM))
     if theme == "loft":
         return merge(slab(-P, P, 0, H, -P, P, C.WALL), slab(-P - 0.01, P + 0.01, 0, 0.1, -P - 0.01, P + 0.01, C.WALL_DARK))
     if theme == "crypt":

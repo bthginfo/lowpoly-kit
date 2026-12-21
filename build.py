@@ -23,7 +23,7 @@ OUT = pathlib.Path(__file__).parent / "dist"
 
 # soft carved edges per kit (lpk/bevel.py): tile = module that meets neighbours at x/z = +-1
 EDGES = {"nature": {"sharp": 24}, "camp": {}, "biome": {"sharp": 24}, "building": {"tile": True, "budget": 1.0}, "fort": {"tile": True, "budget": 1.0}, "village": {},
-         "debris": {}, "landmark": {"budget": 0.8}, "room": {"tile": True, "budget": 1.0}, "furniture": {"budget": 1.6}, "dungeon": {"budget": 1.6}}
+         "debris": {}, "landmark": {"budget": 2.4}, "room": {"tile": True, "budget": 1.0}, "furniture": {"budget": 1.6}, "dungeon": {"budget": 1.6}}
 
 
 def seasonal(r, var, parts):
