@@ -149,3 +149,66 @@ def bake(v, f, c, uv, size=512, colorway="summer"):
         Image.fromarray(np.clip(np.round(a * 255), 0, 255).astype(np.uint8)).save(buf, "PNG")
         return buf.getvalue()
     return png(base), png(mr)
+
+
+def bake_field(v, f, uv, size, groups, painter):
+    """Atlas for clay figures: every texel is painted from its 3D position and smooth normal.
+    groups: (face count, corner normals, piece index) in face order; painter(k, P, N) -> rgb, rough, metal, true normal.
+    Returns (base, surface, normal map) as PNG and the per-corner tangents the normal map refers to."""
+    T = np.asarray(v, float)[np.asarray(f, int)]
+    UV = np.asarray(uv).reshape(-1, 3, 2) * size
+    UV[..., 1] = size - UV[..., 1]
+    NN = np.concatenate([g[1] for g in groups]); PI = np.concatenate([np.full(g[0], g[2]) for g in groups])
+    tri = -np.ones((size, size), int); bary = np.zeros((size, size, 3)); best = np.full((size, size), -1e9)
+    for ti in range(len(T)):
+        a, b, c = UV[ti]
+        d = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1])
+        if abs(d) < 1e-9:
+            continue
+        x0, y0 = np.maximum(np.floor(UV[ti].min(0) - 1).astype(int), 0); x1, y1 = np.minimum(np.ceil(UV[ti].max(0) + 1).astype(int), size - 1)
+        xs, ys = np.meshgrid(np.arange(x0, x1 + 1), np.arange(y0, y1 + 1))
+        X, Y = xs + 0.5, ys + 0.5
+        l0 = ((b[1] - c[1]) * (X - c[0]) + (c[0] - b[0]) * (Y - c[1])) / d
+        l1 = ((c[1] - a[1]) * (X - c[0]) + (a[0] - c[0]) * (Y - c[1])) / d
+        L = np.stack([l0, l1, 1 - l0 - l1], -1); m = L.min(-1)
+        # one texel of overlap on every side (evaluated outside the triangle: same surface, no bleed)
+        hgt = abs(d) / max(np.linalg.norm(a - b), np.linalg.norm(b - c), np.linalg.norm(c - a))
+        ok = (m > -1.2 / max(hgt, 0.5)) & (m > best[ys, xs])
+        yy, xx = ys[ok], xs[ok]
+        tri[yy, xx] = ti; bary[yy, xx] = np.clip(L[ok], -0.5, 1.5); best[yy, xx] = np.minimum(m[ok], 0)
+    ok = tri >= 0
+    ti = tri[ok]; L = bary[ok]
+    P = np.einsum("nk,nkd->nd", L, T[ti]); N = np.einsum("nk,nkd->nd", L, NN[ti])
+    N /= np.linalg.norm(N, axis=1, keepdims=True) + 1e-12
+    # tangent frame per triangle, squared up against every corner normal (exactly what the engines rebuild)
+    uvg = np.asarray(uv).reshape(-1, 3, 2) * (1, -1)
+    e1, e2 = T[:, 1] - T[:, 0], T[:, 2] - T[:, 0]; d1, d2 = uvg[:, 1] - uvg[:, 0], uvg[:, 2] - uvg[:, 0]
+    det = d1[:, 0] * d2[:, 1] - d2[:, 0] * d1[:, 1]
+    tg = (e1 * d2[:, 1:] - e2 * d1[:, 1:]) * np.sign(det)[:, None]
+    tg = np.where((np.linalg.norm(tg, axis=1) > 1e-12)[:, None], tg, e1)
+    TC = tg[:, None] - (NN * tg[:, None]).sum(-1, keepdims=True) * NN
+    ln = np.linalg.norm(TC, axis=-1, keepdims=True)
+    alt = np.cross(NN, (0.31, 0.87, 0.38)); alt /= np.linalg.norm(alt, axis=-1, keepdims=True) + 1e-12
+    TC = np.where(ln > 1e-9, TC / (ln + 1e-12), alt)
+    sg = np.where(det < 0, 1.0, -1.0)
+    tangents = np.concatenate([TC, np.repeat(sg[:, None, None], 3, 1)], -1).astype(np.float32)
+    Tt = np.einsum("nk,nkd->nd", L, TC[ti]); Tt /= np.linalg.norm(Tt, axis=1, keepdims=True) + 1e-12
+    Bt = np.cross(N, Tt) * sg[ti][:, None]
+    nmap = np.zeros((len(P), 3)); nmap[:, 2] = 1
+    col = np.zeros((len(P), 3)); mrt = np.zeros((len(P), 3)); mrt[:, 0] = 1
+    for k in np.unique(PI):
+        s = PI[ti] == k
+        if s.any():
+            col[s], mrt[s, 1], mrt[s, 2], tn = painter(int(k), P[s], N[s])
+            M = np.stack([Tt[s], Bt[s], N[s]], 2)                     # columns; solve tn = M @ n
+            n_ = np.linalg.solve(M + np.eye(3) * 1e-9, tn[..., None])[..., 0]
+            n_[:, 2] = np.maximum(n_[:, 2], 0.05); nmap[s] = n_ / np.linalg.norm(n_, axis=1, keepdims=True)
+    base = np.zeros((size, size, 3)); mr = np.zeros((size, size, 3)); base[ok] = col; mr[ok] = mrt
+    nm = np.zeros((size, size, 3)); nm[ok] = nmap * 0.5 + 0.5
+    idx = ndimage.distance_transform_edt(~ok, return_distances=False, return_indices=True)
+
+    def png(a):
+        buf = io.BytesIO()
+        Image.fromarray(np.clip(np.round(a[idx[0], idx[1]] * 255), 0, 255).astype(np.uint8)).save(buf, "PNG")
+        return buf.getvalue()
+    return png(base), png(mr), png(nm), tangents

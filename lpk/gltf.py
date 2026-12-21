@@ -157,7 +157,9 @@ def write_glb(path, parts, name, extras, colorway="summer", rig=None, finish=Tru
     skin_in = (rig or {}).get("part_skin") or [None] * len(parts)
     soft_in = (rig or {}).get("part_soft") or [0] * len(parts)
     tex_in = (rig or {}).get("part_tex") or [0] * len(parts)
-    clean, cjoints, csoft, ctex = [], [], [], []
+    nrm_in = (rig or {}).get("part_normals") or [None] * len(parts)      # per corner, (faces, 3, 3)
+    painter = (rig or {}).get("paint")                                    # see clay.Figure.paint
+    clean, cjoints, csoft, ctex, cnrm = [], [], [], [], []
     for pi, (m, k) in enumerate(parts):
         fj = None
         if len(m.f):
@@ -175,6 +177,7 @@ def write_glb(path, parts, name, extras, colorway="summer", rig=None, finish=Tru
         if len(m.f):
             clean.append((m, k)); cjoints.append(fj); csoft.append(soft_in[pi] if pi < len(soft_in) else 0)
             ctex.append(tex_in[pi] if pi < len(tex_in) else 0)
+            cnrm.append((np.asarray(nrm_in[pi])[keep], pi) if nrm_in[pi] is not None else None)
     parts = clean
     kinds = []
     for _, k in parts:
@@ -202,7 +205,7 @@ def write_glb(path, parts, name, extras, colorway="summer", rig=None, finish=Tru
     solid_prims, water_prims, tris_total = [], [], 0
     hero_tex, hero_prims = [], []
     # one painted atlas per model: unwrap all painted parts together, bake once
-    atlas_uv = {}
+    atlas_uv, atlas_tan = {}, {}
     paint_idx = [i for i, (_, k) in enumerate(parts) if ctex[i] and k != "water"]
     if paint_idx and not __import__("os").environ.get("LPK_NOPAINT"):
         from . import texbake
@@ -211,15 +214,26 @@ def write_glb(path, parts, name, extras, colorway="summer", rig=None, finish=Tru
             m_ = parts[i][0]
             vs.append(m_.v); fs.append(m_.f + off); cs.append(m_.c); off += len(m_.v)
         V_, F_, C_ = np.concatenate(vs), np.concatenate(fs), np.concatenate(cs)
-        uv_all = texbake.unwrap(V_, F_, margin=0.004)
+        U_ = V_
+        if painter and rig.get("part_uv"):      # more texels for faces and trims, fewer for soles
+            U_ = np.concatenate([parts[i][0].v * rig["part_uv"][cnrm[i][1]] for i in paint_idx])
+        uv_all = texbake.unwrap(U_, F_, margin=0.002 if painter else 0.004)
         if uv_all is not None:
             hero_req = max(ctex[i] for i in paint_idx) >= 512        # explicit hero parts may get a large atlas
             size = 1024 if (hero_req and len(F_) > 4500) else 512 if (hero_req or len(F_) > 2500) else 256
-            hero_tex.append(texbake.bake(V_, F_, C_, uv_all, size=size, colorway=colorway))
+            if painter:
+                size = int(rig.get("paint_size", 1024))
+                hero_tex.append(texbake.bake_field(V_, F_, uv_all, size, [(len(parts[i][0].f), *cnrm[i]) for i in paint_idx], painter))
+            else:
+                hero_tex.append(texbake.bake(V_, F_, C_, uv_all, size=size, colorway=colorway))
+            tan_all = hero_tex[0][3] if painter else None
             pos_ = 0
             for i in paint_idx:
                 n_ = len(parts[i][0].f) * 3
-                atlas_uv[i] = uv_all[pos_:pos_ + n_]; pos_ += n_
+                atlas_uv[i] = uv_all[pos_:pos_ + n_]
+                if painter:
+                    atlas_tan[i] = tan_all[pos_ // 3:(pos_ + n_) // 3].reshape(-1, 4)
+                pos_ += n_
     from .bake import ao as _ao
     solid_idx = [i for i, (_, k) in enumerate(parts) if k != "water"]
     ao_vals = dict(zip(solid_idx, _ao([parts[i][0] for i in solid_idx])))
@@ -227,7 +241,9 @@ def write_glb(path, parts, name, extras, colorway="summer", rig=None, finish=Tru
         tris = mesh.v[mesh.f].astype(np.float32)
         pos = tris.reshape(-1, 3)
         nrm = np.repeat(mesh.face_normals().astype(np.float32), 3, axis=0)
-        if csoft[pi_]:
+        if cnrm[pi_] is not None:
+            nrm = cnrm[pi_][0].reshape(-1, 3).astype(np.float32)
+        elif csoft[pi_]:
             nrm = _soft_normals(mesh, 30.0 if csoft[pi_] == 2 else 75.0).astype(np.float32)
         uv = np.repeat(np.array([palette.uv(c) for c in mesh.c], np.float32), 3, axis=0)
         hero = None
@@ -242,9 +258,11 @@ def write_glb(path, parts, name, extras, colorway="summer", rig=None, finish=Tru
                                "TEXCOORD_0": acc(uv, 5126, "VEC2", 34962)},
                 "indices": acc(idx, 5123 if idx.dtype == np.uint16 else 5125, "SCALAR", 34963),
                 "material": kinds.index(kind)}
+        if pi_ in atlas_tan:
+            prim["attributes"]["TANGENT"] = acc(atlas_tan[pi_], 5126, "VEC4", 34962)
         if hero is not None:
             hero_prims.append((prim, hero))
-        if pi_ in ao_vals and not __import__("os").environ.get("LPK_NOAO"):
+        if pi_ in ao_vals and not painter and not __import__("os").environ.get("LPK_NOAO"):
             a = ao_vals[pi_][mesh.f].reshape(-1)
             if csoft[pi_] == 2:          # fur is all crevices: keep it bright, shade only the deep pockets
                 a = 1 - (1 - a) * 0.55
@@ -314,7 +332,7 @@ def write_glb(path, parts, name, extras, colorway="summer", rig=None, finish=Tru
         else:
             raise ValueError(k)
         materials.append(m)
-    for hi, (base_png, mr_png) in enumerate(hero_tex):
+    for hi, (base_png, mr_png, *more) in enumerate(hero_tex):
         images.append({"bufferView": add_view(base_png), "mimeType": "image/png", "name": f"painted_{hi}"})
         textures.append({"sampler": 1, "source": len(images) - 1})
         images.append({"bufferView": add_view(mr_png), "mimeType": "image/png", "name": f"painted_{hi}_surface"})
@@ -322,6 +340,10 @@ def write_glb(path, parts, name, extras, colorway="summer", rig=None, finish=Tru
         materials.append({"name": f"painted_{hi}", "pbrMetallicRoughness": {
             "baseColorTexture": {"index": len(textures) - 2}, "metallicRoughnessTexture": {"index": len(textures) - 1},
             "metallicFactor": 1.0, "roughnessFactor": 1.0}})
+        if more:
+            images.append({"bufferView": add_view(more[0]), "mimeType": "image/png", "name": f"painted_{hi}_normal"})
+            textures.append({"sampler": 1, "source": len(images) - 1})
+            materials[-1]["normalTexture"] = {"index": len(textures) - 1}
     for prim, hi in hero_prims:
         prim["material"] = len(materials) - len(hero_tex) + hi
 
