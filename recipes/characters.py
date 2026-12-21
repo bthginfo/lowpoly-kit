@@ -10,8 +10,6 @@ import numpy as np
 from lpk.palette import C
 from lpk.recipe import asset
 from lpk import characters as K
-from lpk import figure as FG
-from lpk import creature as CR
 from lpk import beasts as BS
 from lpk import people as PP
 

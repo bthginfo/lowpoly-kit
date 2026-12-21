@@ -1,12 +1,15 @@
 """Build every recipe variant into dist/: GLBs, palettes and catalog.json."""
+import faulthandler
 import json
 import os
 import pathlib
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
@@ -17,7 +20,7 @@ import recipes.nature, recipes.props, recipes.terrain, recipes.terrain_props, re
 import recipes.buildings, recipes.building_props, recipes.landmarks, recipes.rooms, recipes.furniture  # noqa: E402,F401
 import recipes.characters, recipes.fx  # noqa: E402,F401
 
-VERSION = "0.17.0"
+VERSION = "0.18.0"
 OUT = pathlib.Path(__file__).parent / "dist"
 
 
@@ -107,12 +110,54 @@ def _group(idx, jobs):
     return out
 
 
+STALL = 600                     # seconds without a finished asset before a worker counts as stuck
+
+
 def worker(path):
-    jobs = [(r, v) for r in REGISTRY for v in r["variants"]]
+    """Builds the groups listed in <path>/todo.json, one result file per group."""
+    faulthandler.register(signal.SIGUSR1)
+    path = pathlib.Path(path); jobs = [(r, v) for r in REGISTRY for v in r["variants"]]
+    for g in json.loads((path / "todo.json").read_text()):
+        f = path / f"g{g[0]}.json"
+        if not f.exists():
+            tmp = f.with_suffix(".tmp"); tmp.write_text(json.dumps(_group(g, jobs))); tmp.rename(f)
+    sys.stdout.flush(); sys.stderr.flush()
+    os._exit(0)                 # Blender's module sometimes never returns from its own clean-up
+
+
+def run_workers(bins):
+    """One sub-process per bin. A stuck one shows its stack, is stopped and picks up where it was."""
     out = {}
-    for g in json.loads(pathlib.Path(path).read_text()):
-        out.update(_group(g, jobs))
-    pathlib.Path(path).write_text(json.dumps(out))
+    with tempfile.TemporaryDirectory() as tmp:
+        dirs = []
+        for k, gs in enumerate(bins):
+            d = pathlib.Path(tmp) / str(k); d.mkdir(); (d / "todo.json").write_text(json.dumps(gs)); dirs.append(d)
+        start = lambda d: subprocess.Popen([sys.executable, __file__, "--worker", str(d)])
+        live = {k: [start(d), time.monotonic(), 0, 0] for k, d in enumerate(dirs)}          # process, last progress, results, restarts
+        try:
+            while live:
+                time.sleep(0.5)
+                for k, st in list(live.items()):
+                    rc, n, now = st[0].poll(), len(list(dirs[k].glob("g*.json"))), time.monotonic()
+                    if n != st[2]:
+                        st[1:3] = now, n
+                    if rc == 0 or n == len(bins[k]) and now - st[1] > 30:
+                        st[0].kill(); st[0].wait(); del live[k]
+                    elif rc is not None:
+                        raise SystemExit(f"build worker {k} failed ({rc})")
+                    elif now - st[1] > STALL:
+                        print(f"worker {k} is stuck after {n} of {len(bins[k])} groups, restarting it", file=sys.stderr, flush=True)
+                        st[0].send_signal(signal.SIGUSR1); time.sleep(2); st[0].kill(); st[0].wait()
+                        if st[3] == 3:
+                            raise SystemExit(f"build worker {k} got stuck four times")
+                        live[k] = [start(dirs[k]), time.monotonic(), n, st[3] + 1]
+        finally:
+            for st in live.values():
+                st[0].kill()
+        for d in dirs:
+            for f in sorted(d.glob("g*.json")):
+                out.update(json.loads(f.read_text()))
+    return out
 
 
 def main():
@@ -144,16 +189,7 @@ def main():
         bins = [[0.0, []] for _ in range(n)]
         for g in sorted(work, key=lambda g: (-weight(g), g[0])):
             b = min(bins, key=lambda b: b[0]); b[0] += weight(g); b[1].append(g)
-        with tempfile.TemporaryDirectory() as tmp:
-            procs = []
-            for k, (_, gs) in enumerate(bins):
-                f = pathlib.Path(tmp) / f"{k}.json"; f.write_text(json.dumps(gs))
-                procs.append((f, subprocess.Popen([sys.executable, __file__, "--worker", str(f)])))
-            bad = [p.wait() for _, p in procs]
-            if any(bad):
-                raise SystemExit("a build worker failed")
-            for f, _ in procs:
-                done.update(json.loads(f.read_text()))
+        done.update(run_workers([gs for _, gs in bins]))
     else:
         for g in work:
             done.update(_group(g, jobs))

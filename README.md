@@ -8,7 +8,11 @@ Unity (glTFast) und Blender laufen.
 python3 build.py        # erzeugt dist/: models/*.glb, palettes/*.png, catalog.json
 ```
 
-Abhängigkeiten: Python 3 mit numpy, Pillow, shapely, triangle, contourpy, scipy (`pip install -r requirements.txt`). Kein Blender nötig.
+Ein voller Build dauert auf zwei Kernen rund 20 Minuten, fast alles davon sind Figuren. `python3 build.py '^animal_'`
+baut nur passende IDs neu und lässt den Rest von `dist/` stehen. `LPK_JOBS` setzt die Zahl der Prozesse.
+
+Abhängigkeiten: Python 3.13 mit numpy, Pillow, shapely, triangle, contourpy, scipy und `bpy` (Blender als Python-Modul,
+für Fasen, Abwicklung und Reduktion). Alles kommt mit `pip install -r requirements.txt`.
 
 ## Aufbau
 
@@ -20,9 +24,10 @@ Abhängigkeiten: Python 3 mit numpy, Pillow, shapely, triangle, contourpy, scipy
 | `recipes/*.py` | Rezepte, je ein `@asset(...)` mit Varianten (Seed + Parameter) |
 | `lpk/walls.py`, `lpk/walls_world.py` | Wandteile aller Bauweisen |
 | `lpk/building.py` | Dächer (Profile, Flachdächer), Böden, Gauben |
-| `lpk/loft.py` | Ring-Loft-Kern: Superellipsen-Querschnitte zu Vierecks-Reihen, Schalen mit Dicke und Saum, konvexe Kleinteile, Gewichte über Gelenkfenster |
-| `lpk/figure.py` | Menschen: Körper-Stationen, Kleidung mit Zugabe, Kopf mit Gesicht, Haare, Hüte, Rüstungen, Skelett |
-| `lpk/creature.py` | Tiere und Kreaturen: Vierbeiner mit zweiteiligen Beinen, Vögel, Fische, Fledermaus, Spinne, Schleim |
+| `lpk/clay.py`, `lpk/chisel.py` | Figuren-Kern: Volumen modellieren, dann in wenige große Flächen „meißeln“ |
+| `lpk/people.py`, `lpk/beasts.py`, `lpk/heroes.py` | Baukasten für Menschen und Gegner, für Tiere und Monster, Pferd und Yak |
+| `lpk/flora.py`, `lpk/crag.py` | Bäume, Büsche, Steine aus großen Flächen und Blattscherben · Felsblöcke und Grassoden an Klippen |
+| `lpk/bevel.py` | schmale, weiche Fasen mit gemaltem Kantenlicht für alles Statische |
 | `viewer/index.html` | three.js-Vorschau: Gelände, Städte, Katalog nach Gruppen, Colorways |
 
 ## Gelände-Kit (Kacheln)
@@ -45,6 +50,7 @@ zufälligen Karten (`tools/check_seams.py`).
 15 Ufer-/Wasserkacheln (`water_###`, decken alle 256 Nachbarschaften ab), Klippen 1, 2 und
 3 m (`cliff{1,2,3}_edge/corner/ridge/end/pillar/flat`), Rampen (`ramp_grass`, `ramp_path`),
 14 Biom-Übergänge (`fringe_###`).
+Klippen und Rampen sind mit behauenen Felsblöcken und Grassoden besetzt, an Wegen und Ufern liegen Steine.
 **Deko:** Blumen, Schilf, Seerosen, Brücke (über eine Wasserkachel), Trittsteine.
 
 **Autotiling:** `catalog.json → terrain.autotile` enthält für jedes Set die fertige Tabelle
@@ -263,22 +269,18 @@ Stalagmiten, Kristalle, Ratte, Schleimpfütze, Kistenstapel.
 
 ## Figuren: Menschen, Gegner, Tiere
 
-Figuren und Tiere sind aus Ring-Lofts gebaut: Jeder Körperteil ist eine Folge gemessener
-Querschnitte (Rumpf vom Schritt bis zum Hals, Arme von Schulter bis Handgelenk, Beine von Hüfte bis
-Knöchel, Kopf aus 12 Ringen), verbunden durch gleichmäßige Vierecke. Dadurch liest sich die Fläche
-als ruhige, gewollte Facettierung statt als Dreieckshaufen. Kleidung ist derselbe Querschnitt mit
-Zugabe (Hemd 9 mm, Weste 18 mm, Jacke 22 mm) und hat an jedem offenen Ende einen Saum mit Dicke;
-Haut unter Kleidung wird gar nicht erst gebaut. Gesichter haben eigene Kleinteile (Nase, Lider,
-Augen mit Iris, Brauen, Lippen, Ohren), Haare, Bärte und Kapuzen sind Schalen über der Kopfform mit
-Haaransatz und Strähnen, Hüte sind Drehkörper. Menschen haben etwa 4.500 bis 7.500 Dreiecke, Tiere
-1.400 bis 1.800, Kleintiere 300 bis 1.500. Proportionen sind realistisch (1,78 m), Statur über
-`bulk`, `belly`, `female`, `scale`, Gesichter über `nose`, `jaw`, `ears` (`pointy`), `tusks`.
+Alle Figuren sind im Code modelliert, im gleichen Stil wie der Rest: große gemeißelte Flächen, weiche helle Kanten,
+gedrungene Proportionen. Menschen sind etwa vier Köpfe hoch, Haare, Bärte und Fell bestehen aus dicken Scherben.
 
-Gewichte sind weich (zwei Gelenke pro Ecke, Überblendung nur in einem Fenster um das Gelenk), so
-knicken Ellbogen und Knie in einem sauberen Band. Vierbeiner haben pro Bein ein zweites Gelenk
-(`leg_fl_lo` …) für Knie und Sprunggelenk; Gang, Galopp und Schlaf beugen es mit.
-Ursprung zwischen den Füßen, Blickrichtung +Z. Die Clips laufen auf der Stelle, bewegt wird die
-Figur vom Spiel.
+1. **Volumen** (`lpk/clay.py`): Körper und Kleidung entstehen aus weich verschmolzenen Grundformen.
+2. **Meißeln** (`lpk/chisel.py`): Die Oberfläche wird in wenige ebene Bereiche zerlegt und daran ausgerichtet.
+   Gesichter und Körper sind symmetrisch.
+3. **Bemalen** (`lpk/texbake.py`): Jede Figur hat eine eigene Textur (768 px) mit Kantenlicht, Schattenfugen, Augen und
+   Stoffmustern sowie eine Normalmap (512 px) für die runden Kanten. Alles zusammen ist ein Draw Call.
+
+Farbvarianten teilen sich die Geometrie. Statur über `bulk`, `belly`, `female`, `scale`. Vierbeiner haben pro Bein ein
+zweites Gelenk (`leg_fl_lo` …) für Knie und Sprunggelenk. Ursprung zwischen den Füßen, Blickrichtung +Z. Die Clips
+laufen auf der Stelle, bewegt wird die Figur vom Spiel.
 
 | Kit | Rig | Clips |
 |---|---|---|
@@ -374,7 +376,7 @@ Abplatzer mit Ziegeln darunter, Risse und Regenschlieren, Sockel haben Moos und 
 ## Konventionen
 
 - Y-up, 1 Einheit = 1 m, Ursprung = Mitte der Grundfläche (steht auf y = 0)
-- Ein Material pro Modell; jede Fläche sampelt die Mitte einer Palettenzelle
+- Statische Modelle: ein Palettenmaterial, jede Fläche sampelt die Mitte einer Palettenzelle
 - Farbvariante = anderes Paletten-PNG, gleiche UVs → funktioniert in jeder Engine
 - Palettenindizes sind stabil, nie umsortieren (Assets referenzieren die Nummern)
 - Feuer & Co. leuchten über `emissiveTexture` (Maske nur für Emissive-Zellen)
@@ -432,7 +434,7 @@ Materials gegen `palettes/<name>.png` tauschen.
 
 ## Prüfen (läuft in CI bei jedem Push)
 
-- Build ist reproduzierbar (zweiter Build byte-identisch)
+- Build ist reproduzierbar (alles Statische und je eine Figur pro Bauart werden ein zweites Mal gebaut und müssen byte-identisch sein)
 - alle GLBs fehler- und warnungsfrei im Khronos-`gltf-validator` (`npm run validate`)
 - Gelände-Nähte und Biom-Übergänge auf 60 zufälligen Karten + Demo-Welt, Dachabdeckung und -höhe auf zufälligen Gebäuden (`tools/check_seams.py`)
 - Gelände- und Gebäude-Auflösung identisch in Python, JavaScript und Rust (`tools/check_autotile.py`)
@@ -448,35 +450,14 @@ GitHub-Release (zählt nicht gegen den Actions-Speicher).
 - Godot-Addon
 - mehr Kits
 
-### Hero-Modelle: verschmelzen und reduzieren (ab 0.15)
+## Stil
 
-Stilisierte Hero-Modelle wie der Yak werden erst aus Einzelteilen gebaut (Fell-Lagen, Büschel, Bart),
-dann verschmilzt `lpk/fuse.py` mit **Blender als Python-Modul** (`bpy`) alles zu einer geschlossenen
-Form (Voxel-Remesh) und reduziert sie auf ein Dreiecksbudget (Decimate). Das ergibt die großen,
-unregelmäßigen Facetten von gesculpteten und dann reduzierten Modellen. Gelenkgewichte werden danach
-neu berechnet. Ohne `bpy` läuft der Build trotzdem, die Hero-Teile bleiben dann unverschmolzen.
-
-### Gemalte Oberfläche für alle Modelle (ab 0.17)
-
-- **Alle Modelle** außer Gelände und Effekten bekommen beim Schreiben eine gemalte Oberfläche in die
-  Eckfarben: Mulden etwas kühler, vom Hauptlicht (oben vorne links) abgewandte Flächen zart
-  lavendelblau, leichte Helligkeitsunterschiede pro Fläche. Offene Kanten bleiben neutral, damit
-  Module (Wände, Dächer) an den Stößen gleich aussehen. Biome und Jahreszeiten funktionieren weiter.
-- **Figuren und Tiere** bekommen zusätzlich einen gemalten Texturatlas pro Modell (`painted_0`).
-- **Zottelfell** (Schaf, Bär, Eisbär) wird wie beim Yak zu einer Masse verschmolzen.
-- Der Bevy-Headless-Test läuft in Teilen: `LPK_CHECK_SHARD=i/n`.
-
-### Gemalte Hero-Texturen (ab 0.16)
-
-Hero-Teile können statt der gemeinsamen Palette eine eigene, im Code gemalte Textur bekommen
-(`lpk/texbake.py`): Blender wickelt das Teil ab (Smart UV Project), dann wird jedes Texel aus der
-Palettenfarbe der Fläche plus prozeduraler „Pinselarbeit“ an seiner 3D-Position gemalt – weiche
-Flecken und Körnung, ein kühl-warmer Farbdrift im Fell, angelaufenes Gold mit blanken Kratzern,
-hellere Streifen auf Horn und Huf. Dazu kommt eine passende Metall/Rauheit-Textur. Die Materialien
-heißen `painted_*`; die Adapter (three.js, Bevy) lassen sie beim Biom-/Jahreszeitenwechsel unverändert.
-
-### Stil-Details (ab 0.12)
-
-- **Ambient Occlusion** wird pro Vertex gebacken und als `COLOR_0` gespeichert (Engines multiplizieren es automatisch). `LPK_NOAO=1` schaltet es ab.
-- **Fell**: zottelige Tiere (Yak, Schaf, Bär, Eisbär) tragen ein Fell aus zwei versetzten Lagen facettierter Strähnen.
-- **Fassaden-Baukasten** (`lpk/facade.py`): Mauerwerk mit Steinreihen, Ecksteine, Strebepfeiler, Schieferdächer, Rosette, Schallläden.
+- **Große Flächen, weiche Kanten:** Statische Modelle bekommen schmale Fasen mit überblendeten Normalen und einem
+  hellen Kantenlicht in den Eckfarben (`lpk/bevel.py`). Kanten auf Kachelgrenzen und Dachhäute bleiben unberührt, damit
+  alle Nähte exakt schließen.
+- **Palette bleibt Palette:** Fasen und Schattierung liegen in `COLOR_0`, die UVs zeigen weiter auf die Palette.
+  Biome, Baustile und Jahreszeiten funktionieren deshalb unverändert. Nur Figuren und Hero-Teile haben eigene
+  Texturen (`painted_*`), die beim Umfärben gleich bleiben.
+- **Klippen** tragen grob behauene Felsblöcke und dicke Grassoden, die über die Kante hängen. Sie sitzen auf der
+  einfachen Kachel, die allein für die Nähte zuständig ist.
+- **Ambient Occlusion** wird pro Ecke gebacken (`LPK_NOAO=1` schaltet es ab).

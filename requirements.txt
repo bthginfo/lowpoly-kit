@@ -4,4 +4,4 @@ shapely>=2.0
 triangle>=20250106
 contourpy>=1.3
 scipy>=1.10
-bpy>=5.3; python_version == '3.13'   # Blender als Modul: verschmilzt und reduziert Hero-Fell (lpk/fuse.py)
+bpy>=5.3; python_version == '3.13'   # Blender als Modul: Fasen, Abwicklung, Reduktion

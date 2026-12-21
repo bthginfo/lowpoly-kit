@@ -135,6 +135,15 @@ def bevel(mesh, b, tile=False, budget=1.3, sharp=30.0, strict=False):
     T = np.array([[l.vert.index for l in t] for t in tri], int)
     src = np.array([t[0].face[lay] for t in tri], int); isb = np.array([t[0].face.tag for t in tri])
     bm.free()
+    # blender hands faces and vertices back in an order that depends on memory addresses: sort them, start corner included
+    P = np.round(P, 6) + 0.0
+    _, first, inv = np.unique(P, axis=0, return_index=True, return_inverse=True)       # only for the ranking, nothing is welded
+    rank = inv.reshape(-1)[T]; r0 = rank.argmin(1)
+    T = np.stack([T[np.arange(len(T)), (r0 + k) % 3] for k in range(3)], 1); rank = np.stack([rank[np.arange(len(T)), (r0 + k) % 3] for k in range(3)], 1)
+    o = np.lexsort((isb, rank[:, 2], rank[:, 1], rank[:, 0], src)); T, src, isb = T[o], src[o], isb[o]
+    _, first, inv = np.unique(T.reshape(-1), return_index=True, return_inverse=True)
+    k_ = np.argsort(first); back = np.empty_like(k_); back[k_] = np.arange(len(k_))
+    P, T = P[T.reshape(-1)[first[k_]]], back[inv.reshape(-1)].reshape(T.shape)
     q = P[T]; cr = np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]); ar = np.linalg.norm(cr, axis=1)
     good = ar > 1e-10; T, src, isb, cr, ar = T[good], src[good], isb[good], cr[good], ar[good]
     n = cr / ar[:, None]
