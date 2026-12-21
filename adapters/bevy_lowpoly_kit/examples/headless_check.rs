@@ -39,6 +39,7 @@ fn main() -> AppExit {
 fn run_check(
     mut commands: Commands,
     mut check: ResMut<Check>,
+    time: Res<Time<Real>>,
     kit: Option<Res<Kit>>,
     catalogs: Res<Assets<KitCatalog>>,
     server: Res<AssetServer>,
@@ -51,7 +52,8 @@ fn run_check(
     mut exit: MessageWriter<AppExit>,
 ) {
     check.frames += 1;
-    if check.frames > 3000 {
+    // wall clock, not frames: decoding the painted textures takes a while on a slow machine
+    if time.elapsed_secs() > 120.0 {
         error!("timeout: not all assets became ready");
         exit.write(AppExit::error());
         return;
