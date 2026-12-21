@@ -266,6 +266,7 @@ def horse(o=None):
     for l in QUAD_LEGS:
         spec.append((f"leg_{l}_lo", f"leg_{l}", tuple(low[l])))
     F = Figure(spec, (-0.5, -0.02, -0.95), (0.5, 1.65, 1.1))
+    F.scale = 1.1
     F.grow = {"head": 1.2, **{f"leg_{l}_lo": (1.22, 1, 1.22) for l in QUAD_LEGS}}; F.legs = (0.16, 0.5, 0.66)
 
     # head frame: hc = poll, the face points down and forward
@@ -341,6 +342,19 @@ def horse(o=None):
         lid = F.piece("lid", o["dark"], 100, 0.005, ao=False)
         lid.add(lock([c + Re @ V3(-0.036, 0.012, 0.003), c + Re @ V3(0.0, 0.037, 0.008), c + Re @ V3(0.037, 0.016, 0.002)], 0.009, 0.01, n, belly=0.5, ridge=2), "head")
 
+    if o.get("saddle"):                    # blanket, saddle, girth and stirrups
+        body0 = b.f
+        bk = F.piece("blanket", "#c5483c", 700, 0.009, facets=40, sym=True, paint=lambda P, N, c: np.where(((np.abs(np.abs(P[:, 2] + 0.03) - 0.165) < 0.012) | (np.abs(P[:, 1] - 0.655) < 0.012))[:, None], rgb("#f2c53d"), c))
+        bk.add(lambda P: body0(P) - 0.018, "body"); bk.keep(lambda P: np.maximum.reduce([np.abs(P[:, 2] + 0.03) - 0.195, 0.625 - P[:, 1]]), 0.005)
+        sd = F.piece("saddle", "#7a4526", 900, 0.008, facets=44, sym=True, rough=0.55)
+        sd.add(lambda P: smax(body0(P) - 0.045, np.maximum(np.abs(P[:, 2] + 0.03) - 0.125, 0.7 - P[:, 1]), 0.02), "body")
+        sd.add(ell((0, 0.945, 0.075), (0.05, 0.055, 0.03)), "body", 0.03).add(ell((0, 0.94, -0.15), (0.12, 0.05, 0.035)), "body", 0.03)
+        gi = F.piece("girth", "#54341f", 500, 0.008, facets=30, sym=True)
+        gi.add(lambda P: smax(body0(P) - 0.022, np.abs(P[:, 2] - 0.02) - 0.022, 0.004), "body"); gi.keep(lambda P: P[:, 1] - 0.72, 0.004)
+        st = F.piece("stirrups", "#eab84a", 260, 0.005, rough=0.3, metal=0.55, facets=20, sym=True)
+        for sx in (-1, 1):
+            gi.add(tube([(sx * 0.255, 0.72, 0.0), (sx * 0.29, 0.62, 0.0), (sx * 0.3, 0.52, 0.0)], [0.012] * 3), "body")
+            st.add(ring((sx * 0.3, 0.475, 0.0), 0.042, 0.0095, (1, 0, 0)), "body")
     # hooves and feathering
     hv = F.piece("hooves", o["hoof"], 420, 0.008, rough=0.5, facets=44)
     ft = F.piece("feather", o["white"], 1500, 0.0075, facets=60, paint=lambda P, N, c: c * (0.9 + 0.1 * sstep(0.03, 0.2, P[:, 1]))[:, None])

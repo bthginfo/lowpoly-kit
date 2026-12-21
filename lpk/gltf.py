@@ -160,7 +160,7 @@ def write_glb(path, parts, name, extras, colorway="summer", rig=None, finish=Tru
         pj += [None] * (len(parts) - len(pj))
         parts, nr, hl = list(parts), [None] * len(parts), [None] * len(parts)
         for i, (m, k) in enumerate(parts):
-            r = bv.bevel(m, w, edges.get("tile", False), edges.get("budget", 1.3), edges.get("sharp", 30.0)) if k in ("palette", "fringe", "detail") else None
+            r = bv.bevel(m, w, edges.get("tile", False), edges.get("budget", 1.3), edges.get("sharp", 30.0), edges.get("strict", False) and k == "palette") if k in ("palette", "fringe", "detail") else None
             if r:
                 parts[i] = (r[0], k); nr[i], hl[i] = r[2], r[3]
                 if pj[i] is not None:
@@ -223,6 +223,21 @@ def write_glb(path, parts, name, extras, colorway="summer", rig=None, finish=Tru
         accessors.append(a); return len(accessors) - 1
 
     solid_prims, water_prims, tris_total = [], [], 0
+    merged = []
+
+    def emit(at, material, weld=True):
+        """Arrays per corner -> primitive; identical corners are stored once."""
+        n = len(at["POSITION"]); idx = np.arange(n)
+        if weld:
+            raw = np.concatenate([np.ascontiguousarray(x).view(np.uint8).reshape(n, -1) for x in at.values()], 1)
+            _, first, inv = np.unique(raw.view([("", raw.dtype, raw.shape[1])]).reshape(-1), return_index=True, return_inverse=True)
+            o = np.argsort(first, kind="stable"); rank = np.empty_like(o); rank[o] = np.arange(len(o))      # keep file order
+            idx, at = rank[inv.reshape(-1)], {k: x[first[o]] for k, x in at.items()}
+        n = len(at["POSITION"]); idx = idx.astype(np.uint16 if n < 65536 else np.uint32)
+        form = {"POSITION": (5126, "VEC3"), "NORMAL": (5126, "VEC3"), "TEXCOORD_0": (5126, "VEC2"), "TANGENT": (5126, "VEC4"),
+                "COLOR_0": (5121, "VEC4"), "JOINTS_0": (5121, "VEC4"), "WEIGHTS_0": (5121, "VEC4")}
+        return {"attributes": {k: acc(x, *form[k], 34962, minmax=k == "POSITION", normalized=k in ("COLOR_0", "WEIGHTS_0")) for k, x in at.items()},
+                "indices": acc(idx, 5123 if idx.dtype == np.uint16 else 5125, "SCALAR", 34963), "material": material}
     hero_tex, hero_prims = [], []
     # one painted atlas per model: unwrap all painted parts together, bake once
     atlas_uv, atlas_tan = {}, {}
@@ -246,13 +261,16 @@ def write_glb(path, parts, name, extras, colorway="summer", rig=None, finish=Tru
             U_ = np.concatenate([parts[i][0].v * rig["part_uv"][cnrm[i][1]] for i in paint_idx])
         if painter and rig.get("part_rest"):   # painted in the modelling pose
             V_ = np.concatenate([rig["part_rest"][cnrm[i][1]] for i in paint_idx])
-        uv_all = texbake.unwrap(U_, F_, margin=0.004, tight=bool(painter), planes=planes)
+        store = (rig or {}).get("cache")
+        uv_all = store["uv"] if store is not None and "uv" in store else texbake.unwrap(U_, F_, margin=0.004, tight=bool(painter), planes=planes)
+        if store is not None:
+            store["uv"] = uv_all
         if uv_all is not None:
             hero_req = max(ctex[i] for i in paint_idx) >= 512        # explicit hero parts may get a large atlas
             size = 1024 if (hero_req and len(F_) > 4500) else 512 if (hero_req or len(F_) > 2500) else 256
             if painter:
-                size = int(rig.get("paint_size", 1024))
-                hero_tex.append(texbake.bake_field(V_, F_, uv_all, size, [(len(parts[i][0].f), *cnrm[i]) for i in paint_idx], painter))
+                size = int(rig.get("paint_size", 768))
+                hero_tex.append(texbake.bake_field(V_, F_, uv_all, size, [(len(parts[i][0].f), *cnrm[i]) for i in paint_idx], painter, store, int(rig.get("normal_size", 512))))
             else:
                 hero_tex.append(texbake.bake(V_, F_, C_, uv_all, size=size, colorway=colorway))
             tan_all = hero_tex[0][3] if painter else None
@@ -281,16 +299,9 @@ def write_glb(path, parts, name, extras, colorway="summer", rig=None, finish=Tru
             uv = np.stack([uvp[:, 0], 1.0 - uvp[:, 1]], 1).astype(np.float32)   # glTF: v from the top
             hero = 0
         n = len(pos)
-        idx = np.arange(n, dtype=np.uint16 if n < 65536 else np.uint32)
-        prim = {"attributes": {"POSITION": acc(pos, 5126, "VEC3", 34962, minmax=True),
-                               "NORMAL": acc(nrm, 5126, "VEC3", 34962),
-                               "TEXCOORD_0": acc(uv, 5126, "VEC2", 34962)},
-                "indices": acc(idx, 5123 if idx.dtype == np.uint16 else 5125, "SCALAR", 34963),
-                "material": kinds.index(kind)}
+        at = {"POSITION": pos, "NORMAL": np.round(nrm, 5).astype(np.float32), "TEXCOORD_0": uv}
         if pi_ in atlas_tan:
-            prim["attributes"]["TANGENT"] = acc(atlas_tan[pi_], 5126, "VEC4", 34962)
-        if hero is not None:
-            hero_prims.append((prim, hero))
+            at["TANGENT"] = np.round(atlas_tan[pi_], 5).astype(np.float32)
         if pi_ in ao_vals and not painter and not __import__("os").environ.get("LPK_NOAO"):
             a = ao_vals[pi_][mesh.f].reshape(-1)
             if csoft[pi_] == 2:          # fur is all crevices: keep it bright, shade only the deep pockets
@@ -308,8 +319,9 @@ def write_glb(path, parts, name, extras, colorway="summer", rig=None, finish=Tru
             col = np.empty((n, 4), np.uint8)
             col[:, :3] = np.clip(np.round(rgb * 255), 0, 255).astype(np.uint8)
             col[:, 3] = 255
-            prim["attributes"]["COLOR_0"] = acc(col, 5121, "VEC4", 34962, normalized=True)
+            at["COLOR_0"] = col
         if kind == "water":
+            prim = emit(at, kinds.index(kind), weld=False)
             prim["targets"] = [{"POSITION": acc(d, 5126, "VEC3", 34962, minmax=True)} for d in wave_targets(pos)]
             water_prims.append(prim)
         else:
@@ -320,15 +332,23 @@ def write_glb(path, parts, name, extras, colorway="summer", rig=None, finish=Tru
                 wgt[:, 0] += 255 - wgt.sum(1)                       # exact sum for normalized bytes
                 wgt = wgt.astype(np.uint8)
                 jnt = np.where(wgt == 0, 0, jnt).astype(np.uint8)  # no joint index without weight
-                prim["attributes"]["JOINTS_0"] = acc(jnt, 5121, "VEC4", 34962)
-                prim["attributes"]["WEIGHTS_0"] = acc(wgt, 5121, "VEC4", 34962, normalized=True)
+                at["JOINTS_0"] = jnt
+                at["WEIGHTS_0"] = wgt
             elif rig:
                 jnt = np.zeros((n, 4), np.uint8); jnt[:, 0] = np.repeat(fj, 3)
                 wgt = np.zeros((n, 4), np.uint8); wgt[:, 0] = 255
-                prim["attributes"]["JOINTS_0"] = acc(jnt, 5121, "VEC4", 34962)
-                prim["attributes"]["WEIGHTS_0"] = acc(wgt, 5121, "VEC4", 34962, normalized=True)
-            solid_prims.append(prim)
+                at["JOINTS_0"] = jnt
+                at["WEIGHTS_0"] = wgt
+            if hero is not None and painter:  # all painted pieces of a figure in one draw call
+                merged.append(at)
+            else:
+                prim = emit(at, kinds.index(kind)); solid_prims.append(prim)
+                if hero is not None:
+                    hero_prims.append((prim, hero))
         tris_total += len(mesh.f)
+    if merged:
+        prim = emit({k: np.concatenate([a[k] for a in merged]) for k in merged[0]}, 0)
+        solid_prims.append(prim); hero_prims.append((prim, 0))
 
     images = [{"bufferView": add_view(palette.png(colorway)), "mimeType": "image/png", "name": "palette"}]
     textures = [{"sampler": 0, "source": 0}]

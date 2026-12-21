@@ -169,38 +169,44 @@ def bake(v, f, c, uv, size=512, colorway="summer"):
     return png(base), png(mr)
 
 
-def bake_field(v, f, uv, size, groups, painter):
+def bake_field(v, f, uv, size, groups, painter, cache=None, nsize=512):
     """Atlas for clay figures: every texel is painted from its 3D position and smooth normal.
     groups: (face count, corner normals, piece index) in face order; painter(k, P, N) -> rgb, rough, metal, true normal.
     Returns (base, surface, normal map) as PNG and the per-corner tangents the normal map refers to."""
-    T = np.asarray(v, float)[np.asarray(f, int)]
-    UV = np.asarray(uv).reshape(-1, 3, 2) * size
-    UV[..., 1] = size - UV[..., 1]
-    NN = np.concatenate([g[1] for g in groups]); PI = np.concatenate([np.full(g[0], g[2]) for g in groups])
-    tri = -np.ones((size, size), int); bary = np.zeros((size, size, 3)); best = np.full((size, size), -1e9)
-    for ti in range(len(T)):
-        a, b, c = UV[ti]
-        d = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1])
-        if abs(d) < 1e-9:
-            continue
-        x0, y0 = np.maximum(np.floor(UV[ti].min(0) - 1).astype(int), 0); x1, y1 = np.minimum(np.ceil(UV[ti].max(0) + 1).astype(int), size - 1)
-        xs, ys = np.meshgrid(np.arange(x0, x1 + 1), np.arange(y0, y1 + 1))
-        X, Y = xs + 0.5, ys + 0.5
-        l0 = ((b[1] - c[1]) * (X - c[0]) + (c[0] - b[0]) * (Y - c[1])) / d
-        l1 = ((c[1] - a[1]) * (X - c[0]) + (a[0] - c[0]) * (Y - c[1])) / d
-        L = np.stack([l0, l1, 1 - l0 - l1], -1)
-        # distance to the triangle's sides in texels (not in shares of the triangle: slivers would win)
-        hs = np.array([abs(d) / max(np.linalg.norm(p - q), 1e-9) for p, q in ((b, c), (c, a), (a, b))])
-        m = (L * hs).min(-1)
-        # one texel of overlap on every side (evaluated outside the triangle: same surface, no bleed)
-        if hs.min() < 0.05:
-            continue
-        ok = (m > -2.0) & (m > best[ys, xs])
-        yy, xx = ys[ok], xs[ok]
-        tri[yy, xx] = ti; bary[yy, xx] = L[ok]; best[yy, xx] = np.minimum(m[ok], 0)
-    ok = tri >= 0
-    if __import__("os").environ.get("LPK_VERBOSE"):
-        print("atlas filled", round(float(ok.mean()), 2))
+    if cache is not None and "raster" in cache:
+        T, UV, NN, PI, tri, bary, ok, idx = cache["raster"]
+    else:
+        T = np.asarray(v, float)[np.asarray(f, int)]
+        UV = np.asarray(uv).reshape(-1, 3, 2) * size
+        UV[..., 1] = size - UV[..., 1]
+        NN = np.concatenate([g[1] for g in groups]); PI = np.concatenate([np.full(g[0], g[2]) for g in groups])
+        tri = -np.ones((size, size), int); bary = np.zeros((size, size, 3)); best = np.full((size, size), -1e9)
+        for ti in range(len(T)):
+            a, b, c = UV[ti]
+            d = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1])
+            if abs(d) < 1e-9:
+                continue
+            x0, y0 = np.maximum(np.floor(UV[ti].min(0) - 1).astype(int), 0); x1, y1 = np.minimum(np.ceil(UV[ti].max(0) + 1).astype(int), size - 1)
+            xs, ys = np.meshgrid(np.arange(x0, x1 + 1), np.arange(y0, y1 + 1))
+            X, Y = xs + 0.5, ys + 0.5
+            l0 = ((b[1] - c[1]) * (X - c[0]) + (c[0] - b[0]) * (Y - c[1])) / d
+            l1 = ((c[1] - a[1]) * (X - c[0]) + (a[0] - c[0]) * (Y - c[1])) / d
+            L = np.stack([l0, l1, 1 - l0 - l1], -1)
+            # distance to the triangle's sides in texels (not in shares of the triangle: slivers would win)
+            hs = np.array([abs(d) / max(np.linalg.norm(p - q), 1e-9) for p, q in ((b, c), (c, a), (a, b))])
+            m = (L * hs).min(-1)
+            # one texel of overlap on every side (evaluated outside the triangle: same surface, no bleed)
+            if hs.min() < 0.05:
+                continue
+            ok = (m > -2.0) & (m > best[ys, xs])
+            yy, xx = ys[ok], xs[ok]
+            tri[yy, xx] = ti; bary[yy, xx] = L[ok]; best[yy, xx] = np.minimum(m[ok], 0)
+        ok = tri >= 0
+        if __import__("os").environ.get("LPK_VERBOSE"):
+            print("atlas filled", round(float(ok.mean()), 2))
+        idx = ndimage.distance_transform_edt(~ok, return_distances=False, return_indices=True)
+        if cache is not None:
+            cache["raster"] = (T, UV, NN, PI, tri, bary, ok, idx)
     ti = tri[ok]; L = bary[ok]
     P = np.einsum("nk,nkd->nd", L, T[ti]); N = np.einsum("nk,nkd->nd", L, NN[ti])
     N /= np.linalg.norm(N, axis=1, keepdims=True) + 1e-12
@@ -230,10 +236,11 @@ def bake_field(v, f, uv, size, groups, painter):
             n_[:, 2] = np.maximum(n_[:, 2], 0.05); nmap[s] = n_ / np.linalg.norm(n_, axis=1, keepdims=True)
     base = np.zeros((size, size, 3)); mr = np.zeros((size, size, 3)); base[ok] = col; mr[ok] = mrt
     nm = np.zeros((size, size, 3)); nm[ok] = nmap * 0.5 + 0.5
-    idx = ndimage.distance_transform_edt(~ok, return_distances=False, return_indices=True)
-
-    def png(a):
+    def png(a, half=False):
         buf = io.BytesIO()
-        Image.fromarray(np.clip(np.round(a[idx[0], idx[1]] * 255), 0, 255).astype(np.uint8)).save(buf, "PNG")
+        im = Image.fromarray(np.clip(np.round(a[idx[0], idx[1]] * 127.5) * 2, 0, 255).astype(np.uint8))      # even values: smaller files
+        if half and nsize < size:
+            im = im.resize((nsize, nsize), Image.BOX)
+        im.save(buf, "PNG", optimize=False)
         return buf.getvalue()
-    return png(base), png(mr), png(nm), tangents
+    return png(base), png(mr, True), png(nm, True), tangents

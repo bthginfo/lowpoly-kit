@@ -12,6 +12,8 @@ from lpk.recipe import asset
 from lpk import characters as K
 from lpk import figure as FG
 from lpk import creature as CR
+from lpk import beasts as BS
+from lpk import people as PP
 
 
 CHARACTERS = {
@@ -132,8 +134,8 @@ def _person_recipe(pid, name, region, role, looks, outfit, cstyle):
     def fn(rng, skin, hair):
         o = dict(outfit, skin=skin, hair=hair)
         sc = o.get("scale", 1.0)
-        return _figure(FG.human(o, rng), _scale_tr(K.human_clips(cstyle), sc),
-                       {"rig": "human", "role": role, "region": region, "height": round(1.78 * sc, 2)})
+        return _figure(PP.human(o, rng), _scale_tr(K.human_clips(cstyle), sc * PP.CLIP_SCALE),
+                       {"rig": "human", "role": role, "region": region, "height": round(1.66 * sc, 2)})
     return fn
 
 
@@ -147,7 +149,7 @@ for _pid, _spec in PEOPLE.items():
 def enemy_skeleton(rng, kind):
     wear = {"warrior": [("sword",), ("shield", C.WOOD), ("helmet",)], "rogue": [("dagger",), ("hood", C.SOIL_DARK)],
             "king": [("crown",), ("cape", C.ACCENT_DARK), ("staff", C.LAVA)]}[kind]
-    return _figure(FG.skeleton({"wear": wear}, rng), K.human_clips("creep"), {"rig": "human", "role": "enemy", "region": "dungeon", "height": 1.75})
+    return _figure(PP.skeleton({"wear": wear}, rng), _scale_tr(K.human_clips("creep"), PP.CLIP_SCALE), {"rig": "human", "role": "enemy", "region": "dungeon", "height": 1.65})
 
 
 ORC = dict(skin=C.SKIN_GREEN, hair=C.HAIR_BLACK, beard=False, belly=True, bulk=1.35, tusks=True, jaw=1.5, nose=1.3, ears="pointy")
@@ -173,7 +175,7 @@ def _monster(mid, name, o, cstyle):
     @asset(f"enemy_{mid}", "enemy", ["enemy", "dungeon"], [{"seed": 5100 + sum(map(ord, mid)), "suffix": ""}], name=name)
     def fn(rng):
         sc = o.get("scale", 1.0)
-        return _figure(FG.human(o, rng), _scale_tr(K.human_clips(cstyle), sc), {"rig": "human", "role": "enemy", "region": "dungeon", "height": round(1.78 * sc, 2)})
+        return _figure(PP.human(o, rng), _scale_tr(K.human_clips(cstyle), sc * PP.CLIP_SCALE), {"rig": "human", "role": "enemy", "region": "dungeon", "height": round(1.66 * sc, 2)})
     return fn
 
 
@@ -185,17 +187,17 @@ for _mid, _spec in MONSTERS.items():
        {"seed": 5203, "suffix": "lava", "color": "lava"}], name="Schleim")
 def enemy_slime(rng, color):
     col = {"leaf": C.LEAF, "accent": C.ACCENT, "lava": C.LAVA}[color]
-    return _figure(CR.slime({"color": col}, rng), K.slime_clips({}), {"rig": "blob", "role": "enemy", "region": "dungeon", "height": 0.5})
+    return _figure(BS.slime({"color": col}, rng), K.slime_clips({}), {"rig": "blob", "role": "enemy", "region": "dungeon", "height": 0.5})
 
 
 @asset("enemy_bat", "enemy", ["enemy", "dungeon", "flying"], [{"seed": 5301, "suffix": ""}], name="Fledermaus")
 def enemy_bat(rng):
-    return _figure(CR.bat({}, rng), K.bat_clips({}), {"rig": "bat", "role": "enemy", "region": "dungeon", "height": 0.3, "hover": 1.6})
+    return _figure(BS.bat({}, rng), K.bat_clips({}), {"rig": "bat", "role": "enemy", "region": "dungeon", "height": 0.3, "hover": 1.6})
 
 
 @asset("enemy_spider", "enemy", ["enemy", "dungeon"], [{"seed": 5401, "suffix": "", "size": 1.0, "mark": True}, {"seed": 5402, "suffix": "giant", "size": 2.2, "mark": True}], name="Spinne")
 def enemy_spider(rng, size, mark):
-    return _figure(CR.spider({"size": size, "mark": C.RED if mark else None}, rng), K.spider_clips({}), {"rig": "spider", "role": "enemy", "region": "dungeon", "height": round(0.45 * size, 2)})
+    return _figure(BS.spider({"size": size, "mark": C.RED if mark else None}, rng), K.spider_clips({}), {"rig": "spider", "role": "enemy", "region": "dungeon", "height": round(0.45 * size, 2)})
 
 
 # ======================================================================== animals
@@ -205,7 +207,7 @@ QUADS = {
     "dog_shepherd": ("Hütehund", dict(L=0.7, leg=0.3, bh=0.28, bw=0.23, neck=0.18, neck_a=55, hr=0.1, ml=0.13, pitch=8, color=C.TRIM_DARK, color2=C.FLOWER_WHITE,
                      ears="point", ear_size=1.1, tail="bushy", tail_len=0.4, tail_tip=C.FLOWER_WHITE, mask=C.FLOWER_WHITE), ["farm", "pet"]),
     "cat": ("Katze", dict(L=0.42, leg=0.17, bh=0.17, bw=0.14, neck=0.09, neck_a=60, hr=0.078, ml=0.035, pitch=5, color=C.FIRE, color2=C.CREAM,
-            ears="point", ear_size=1.0, tail="up", tail_len=0.38, leg_r=0.022, mask=C.CREAM, nose=C.RED), ["pet"]),
+            ears="point", ear_size=1.0, tail="up", tail_len=0.38, leg_r=0.022, mask=C.CREAM, nose="#e58a86"), ["pet"]),
     "sheep": ("Schaf", dict(L=0.78, leg=0.3, bh=0.42, bw=0.4, neck=0.12, neck_a=40, hr=0.1, ml=0.1, pitch=30, color=C.FLOWER_WHITE, color2=C.FLOWER_WHITE,
               head_color=C.TRIM_DARK, sock=C.TRIM_DARK, ears="side", wool=C.FLOWER_WHITE, shag=((C.FLOWER_WHITE, C.FLOWER_WHITE, C.CREAM), 0.07), tail="stub", leg_r=0.035, hoof=C.TRIM_DARK, speed=0.8), ["farm"]),
     "cow": ("Kuh", dict(L=1.45, leg=0.5, bh=0.62, bw=0.55, neck=0.22, neck_a=20, hr=0.17, ml=0.2, pitch=35, color=C.FLOWER_WHITE, color2=C.FLOWER_WHITE,
@@ -249,14 +251,14 @@ for _qid, (_name, _o, _tags) in QUADS.items():
         @asset(f"animal_{qid}", "animal", ["animal"] + tags, [{"seed": 6000 + sum(map(ord, qid)), "suffix": ""}], name=name)
         def fn(rng):
             clips = K.quad_clips(o)
-            return _figure((CR.yak if o.get("hero") == "yak" else CR.quadruped)(o, rng), clips, {"rig": "quadruped", "role": "animal", "height": round(o["leg"] + o["bh"] + o.get("neck", 0) * 0.7, 2)})
+            return _figure((BS.horse if qid.startswith("horse") else BS.quadruped)(dict(o, tags=tags), rng), clips, {"rig": "quadruped", "role": "animal", "height": round(o["leg"] + o["bh"] + o.get("neck", 0) * 0.7, 2)})
     _mk()
 
 BIRDS = {
     "chicken": ("Huhn", dict(color=C.FLOWER_WHITE, color2=C.CREAM, comb=True, beak=C.FLOWER_YELLOW, legs=C.FLOWER_YELLOW), ["farm"]),
     "rooster": ("Hahn", dict(color=C.FIRE, color2=C.SOIL, wing_color=C.SOIL_DARK, tail_color=C.TRIM_DARK, comb=True, beak=C.FLOWER_YELLOW, legs=C.FLOWER_YELLOW, size=1.15), ["farm"]),
     "duck": ("Ente", dict(color=C.CREAM, color2=C.FLOWER_WHITE, wing_color=C.SOIL, beak=C.FIRE, bill=True, legs=C.FIRE), ["farm", "water"]),
-    "crow": ("Krähe", dict(color=C.TRIM_DARK, color2=C.TRIM_DARK, beak=C.TRIM_DARK, legs=C.TRIM_DARK, span=0.24, size=0.8, small=True), ["wild", "flying"]),
+    "crow": ("Krähe", dict(color="#3b3d4a", color2="#3b3d4a", beak="#22232b", legs="#22232b", span=0.24, size=0.8, small=True), ["wild", "flying"]),
     "gull": ("Möwe", dict(color=C.FLOWER_WHITE, color2=C.FLOWER_WHITE, wing_color=C.STONE_LIGHT, beak=C.FLOWER_YELLOW, legs=C.FIRE, span=0.3, size=0.9), ["coast", "flying"]),
     "parrot": ("Papagei", dict(color=C.RED, color2=C.FLOWER_YELLOW, wing_color=C.ACCENT, tail_color=C.ACCENT, beak=C.TRIM_DARK, legs=C.TRIM_DARK, span=0.22, size=0.8, small=True), ["tropical", "flying"]),
 }
@@ -264,7 +266,7 @@ for _bid, (_name, _o, _tags) in BIRDS.items():
     def _mkb(bid=_bid, name=_name, o=_o, tags=_tags):
         @asset(f"animal_{bid}", "animal", ["animal", "bird"] + tags, [{"seed": 6500 + sum(map(ord, bid)), "suffix": ""}], name=name)
         def fn(rng):
-            return _figure(CR.bird(o, rng), K.bird_clips(o), {"rig": "bird", "role": "animal", "height": round(0.5 * o.get("size", 1), 2)})
+            return _figure(BS.bird(o, rng), K.bird_clips(o), {"rig": "bird", "role": "animal", "height": round(0.5 * o.get("size", 1), 2)})
     _mkb()
 
 FISH = {"fish": ("Fisch", dict(color=C.STONE_LIGHT, fin=C.ACCENT)), "koi": ("Koi", dict(color=C.FIRE, fin=C.FLOWER_WHITE, size=1.4)),
@@ -273,5 +275,5 @@ for _fid, (_name, _o) in FISH.items():
     def _mkf(fid=_fid, name=_name, o=_o):
         @asset(f"animal_{fid}", "animal", ["animal", "fish", "water"], [{"seed": 6800 + sum(map(ord, fid)), "suffix": ""}], name=name)
         def fn(rng):
-            return _figure(CR.fish(o, rng), K.fish_clips(o), {"rig": "fish", "role": "animal", "height": 0.15, "swim": True})
+            return _figure(BS.fish(o, rng), K.fish_clips(o), {"rig": "fish", "role": "animal", "height": 0.15, "swim": True})
     _mkf()

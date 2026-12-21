@@ -1006,9 +1006,11 @@ def bird(o, rng):
 def bird_clips(o):
     J = ["body", "head", "leg_l", "leg_r", "wing_l", "wing_r", "tail"]
 
+    fold = 1.0 if o.get("span") else 0.0      # flyers are modelled with open wings and fold them on the ground
+
     def idle(u):
         return {"head": {"rotation": (6 * S(u), 20 * S(u * 0.5), 0)}, "tail": {"rotation": (5 * S(u * 2), 0, 0)},
-                "wing_l": {"rotation": (0, 0, 4 * S(u))}, "wing_r": {"rotation": (0, 0, -4 * S(u))}}
+                "wing_l": {"rotation": (-68 * fold, 80 * fold, 4 * S(u))}, "wing_r": {"rotation": (-68 * fold, -80 * fold, -4 * S(u))}}
 
     def walk(u):
         p = idle(u)
@@ -1032,7 +1034,7 @@ def bird_clips(o):
         e = 1 - (1 - min(1, u * 1.5)) ** 2
         s = o.get("size", 1.0)
         return {"body": {"translation": (0, -0.1 * s * e, 0), "rotation": (0, 0, 85 * e)}, "head": {"rotation": (40 * e, 0, 0)},
-                "wing_l": {"rotation": (0, 0, 30 * e)}, "leg_l": {"rotation": (-40 * e, 0, 0)}, "leg_r": {"rotation": (-20 * e, 0, 0)}}
+                "wing_l": {"rotation": (-68 * fold, 80 * fold, 30 * e)}, "wing_r": {"rotation": (-68 * fold, -80 * fold, 0)}, "leg_l": {"rotation": (-40 * e, 0, 0)}, "leg_r": {"rotation": (-20 * e, 0, 0)}}
     return {"idle": clip(2.0, idle, J), "walk": clip(0.5, walk, J), "peck": clip(1.2, peck, J), "fly": clip(0.45 if o.get("small") else 0.7, fly, J),
             "die": clip(1.0, die, J)}
 

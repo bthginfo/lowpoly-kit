@@ -1,11 +1,12 @@
 """Build every recipe variant into dist/: GLBs, palettes and catalog.json."""
 import json
-import multiprocessing
 import os
 import pathlib
 import re
 import shutil
+import subprocess
 import sys
+import tempfile
 import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
@@ -85,7 +86,7 @@ def build_one(job):
         extra = {**extra, "rig": info}
         extras["rig"] = info
     tris, order, _ = gltf.write_glb(OUT / "models" / f"{vid}.glb", parts, vid, extras, rig=rig,
-                                    finish=r["kit"] not in ("terrain", "fx"), edges=EDGES.get(r["kit"]) if not (rig or {}).get("part_skin") else None)
+                                    finish=r["kit"] not in ("terrain", "fx"), edges=(dict(EDGES[r["kit"]], strict=r["id"].startswith("roof_")) if r["kit"] in EDGES else None) if not (rig or {}).get("part_skin") else None)
     if (rig or has_water) and order != extra["rig"]["clip_order"]:
         raise RuntimeError(f"{vid}: clip order {order} != {extra['rig']['clip_order']}")
     return {
@@ -96,18 +97,19 @@ def build_one(job):
     }
 
 
-_JOBS = []
-
-
-def _init(jobs):
-    _JOBS[:] = jobs
-
-
-def _group(idx):
+def _group(idx, jobs):
     out = {}
     for i in idx:
-        it = build_one(_JOBS[i]); out[it["id"]] = it
+        it = build_one(jobs[i]); out[it["id"]] = it
     return out
+
+
+def worker(path):
+    jobs = [(r, v) for r in REGISTRY for v in r["variants"]]
+    out = {}
+    for g in json.loads(pathlib.Path(path).read_text()):
+        out.update(_group(g, jobs))
+    pathlib.Path(path).write_text(json.dumps(out))
 
 
 def main():
@@ -133,15 +135,25 @@ def main():
     for i in todo:
         groups.setdefault(jobs[i][0]["id"], []).append(i)
     work = sorted(groups.values(), key=lambda g: -len(g) * (8 if jobs[g[0]][0]["kit"] in ("character", "enemy", "animal") else 1))
-    n = int(os.environ.get("LPK_JOBS", os.cpu_count() or 1))
-    if n > 1 and len(work) > 1:
-        with multiprocessing.get_context("fork").Pool(n, initializer=_init, initargs=(jobs,), maxtasksperchild=60) as pool:
-            for res in pool.imap_unordered(_group, work):
-                done.update(res)
+    n = min(int(os.environ.get("LPK_JOBS", os.cpu_count() or 1)), len(work))
+    if n > 1:                    # plain sub-processes: Blender's module does not like forked or spawned pools
+        weight = lambda g: 25 + 4 * len(g) if jobs[g[0]][0]["kit"] in ("character", "enemy", "animal") else 0.06 * len(g)
+        bins = [[0.0, []] for _ in range(n)]
+        for g in sorted(work, key=lambda g: (-weight(g), g[0])):
+            b = min(bins, key=lambda b: b[0]); b[0] += weight(g); b[1].append(g)
+        with tempfile.TemporaryDirectory() as tmp:
+            procs = []
+            for k, (_, gs) in enumerate(bins):
+                f = pathlib.Path(tmp) / f"{k}.json"; f.write_text(json.dumps(gs))
+                procs.append((f, subprocess.Popen([sys.executable, __file__, "--worker", str(f)])))
+            bad = [p.wait() for _, p in procs]
+            if any(bad):
+                raise SystemExit("a build worker failed")
+            for f, _ in procs:
+                done.update(json.loads(f.read_text()))
     else:
-        _init(jobs)
         for g in work:
-            done.update(_group(g))
+            done.update(_group(g, jobs))
     items = [done[k] for k in ids if k in done]
     catalog = {
         "name": "lowpoly-kit", "version": VERSION, "license": "TBD",
@@ -184,4 +196,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    worker(sys.argv[2]) if sys.argv[1:2] == ["--worker"] else main()

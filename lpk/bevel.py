@@ -20,12 +20,12 @@ def width(size):
     return 0.017 * max(size, 0.05) ** 0.55
 
 
-def bevel(mesh, b, tile=False, budget=1.3, sharp=30.0):
+def bevel(mesh, b, tile=False, budget=1.3, sharp=30.0, strict=False):
     """-> (mesh, source face of every face, corner normals (n, 3, 3), highlight per corner (n, 3)) or None.
     tile: leave edges alone that lie on the border of a 2 m module (they meet a neighbour there)."""
     import bpy, bmesh  # noqa: F401
     V, F = mesh.v, mesh.f
-    if len(F) < 4 or len(F) > 30000:
+    if len(F) < 4 or len(F) > 30000 or strict:                 # strict: roof skins have to match their height field exactly
         return None
     fn = mesh.face_normals()
     E = np.sort(np.concatenate([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]]), axis=1); fi = np.tile(np.arange(len(F)), 3)

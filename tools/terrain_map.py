@@ -173,7 +173,9 @@ def read_glb(path):
         acc = js["accessors"][p["attributes"]["POSITION"]]
         bv = js["bufferViews"][acc["bufferView"]]
         pos = np.frombuffer(bin_, np.float32, acc["count"] * 3, bv.get("byteOffset", 0)).reshape(-1, 3)
-        prims.append((js["materials"][p["material"]]["name"], pos.astype(float)))
+        ia = js["accessors"][p["indices"]]; iv = js["bufferViews"][ia["bufferView"]]
+        idx = np.frombuffer(bin_, np.uint16 if ia["componentType"] == 5123 else np.uint32, ia["count"], iv.get("byteOffset", 0))
+        prims.append((js["materials"][p["material"]]["name"], pos[idx].astype(float)))      # one row per triangle corner
     return prims
 
 
