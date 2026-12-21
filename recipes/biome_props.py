@@ -6,7 +6,8 @@ from lpk.geo import Mesh, merge, box, cylinder, icosphere, lathe
 from lpk.palette import C
 from lpk.recipe import asset
 from lpk.terrain import WATER_Y, BED_Y
-from recipes.nature import _limb, _skirt, _trunk, _tuft, _pebbles
+from recipes.nature import _conifer, _limb, _trunk, _tuft, _pebbles, _stone
+from lpk import flora
 
 
 def ribbed(m, a=C.CACTUS, b=C.CACTUS_DARK, n=7):
@@ -101,24 +102,17 @@ def palm(rng, height=4.0):
         parts.append(_limb((x0, y0 - 0.005, 0), (x0 + (x1 - x0) * 0.12, y0 + (y1 - y0) * 0.12, 0), r0 * 1.08, r0 * 1.04, C.SOIL_DARK, 7))
     parts.append(icosphere(0.24, 0, C.BARK).scale(1.2, 0.5, 1.2).move(0, 0.04, 0))           # root flare
     tx, ty = pts[-1]
-    for k in range(10):
-        a = 360 * k / 10 + rng.uniform(-12, 12)
-        frond = []
-        py, pz = 0.0, 0.0
-        tilt = rng.uniform(-28, -8)                                  # starts upward, then droops
-        n_seg = 6
-        for j in range(n_seg):
-            L = 0.3
-            nxt_tilt = tilt + rng.uniform(11, 16)
-            frond.append(_limb((0, py, pz), (0, py - L * math.sin(math.radians(tilt)), pz + L * math.cos(math.radians(tilt))), 0.018, 0.012, C.WOOD_LIGHT, 3))
-            w = 0.36 * math.sin(math.pi * (j + 0.6) / (n_seg + 0.4)) + 0.05
-            for side in (-1, 1):                                     # leaflets hanging off the rachis
-                leaf = Mesh([(0, 0, 0), (side * w, -0.06 - j * 0.015, L * 0.35), (side * w * 0.8, -0.09 - j * 0.02, L * 0.95), (0, 0, L)],
-                            [(0, 1, 2), (0, 2, 3), (0, 2, 1), (0, 3, 2)], [C.LEAF if (j + (side > 0)) % 2 else C.LEAF_DARK] * 4)
-                frond.append(leaf.rot("x", tilt).move(0, py, pz))
-            pz += L * math.cos(math.radians(tilt)); py -= L * math.sin(math.radians(tilt))
-            tilt = nxt_tilt
-        parts.append(merge(*frond).rot("y", a).move(tx, ty, 0))
+    top = np.array((tx, ty, 0.0))
+    for k in range(9):                                               # fronds: a thick spine with leaf fingers on both sides
+        a = 2 * math.pi * k / 9 + rng.uniform(-0.15, 0.15); u = np.array((math.cos(a), 0, math.sin(a)))
+        L = rng.uniform(1.35, 1.65); up_ = rng.uniform(0.18, 0.42)
+        path = [top, top + u * L * 0.42 + (0, up_, 0), top + u * L * 0.82 + (0, up_ * 0.35, 0), top + u * L * 1.05 + (0, -0.55, 0)]
+        tones = (C.LEAF, C.LEAF_DARK, C.LEAF_DARK) if k % 2 else (C.LEAF_LIGHT, C.LEAF, C.LEAF_DARK)
+        from lpk.clay import spline
+        q = spline(path, 13)
+        for j, w in ((0, 0.13), (2, 0.23), (4, 0.25), (6, 0.22), (8, 0.17)):    # chevrons that overlap towards the tip
+            e = min(j + 5, 12)
+            parts.append(flora.shard([q[j], q[(j + e) // 2] + (0, 0.03, 0), q[e] + (0, -0.02 * j, 0)], w, 0.06, (0, 1, 0), tones, cuts=(0.0, 0.42), belly=0.42))
     for k in range(4):
         a = 2 * math.pi * k / 4 + rng.uniform(-0.3, 0.3)
         parts.append(icosphere(0.09, 1, C.SOIL if k % 2 else C.LEAF_DARK).scale(1, 1.15, 1).move(tx + math.cos(a) * 0.14, ty - 0.12, math.sin(a) * 0.14))
@@ -155,17 +149,13 @@ def acacia(rng, height=3.6):
         parts.append(_limb(mid, tw, 0.04, 0.02, C.BARK, 4))
         tops += [end, tw]
     ytop = max(t[1] for t in tops)
+    blobs = []
     for t in tops:                                                    # flat layered canopy pads
-        r = height * rng.uniform(0.2, 0.28)
-        y = ytop - rng.uniform(0, 0.25)
-        for layer in range(2):
-            rr = r * (1 - layer * 0.35)
-            pad = icosphere(rr, 1, C.LEAF).scale(1, 0.26, 1).jitter(rng, rr * 0.08).rot("y", rng.uniform(0, 360))
-            parts.append(pad.move(t[0], y + layer * rr * 0.22, t[2]))
-        parts.append(_limb(t, (t[0], y, t[2]), 0.025, 0.02, C.BARK, 3))
+        r = height * rng.uniform(0.19, 0.26); y = ytop - rng.uniform(0, 0.25)
+        blobs.append(((t[0], y, t[2]), r, 0.3))
+        parts.append(_limb(t, (t[0], y, t[2]), 0.03, 0.025, C.BARK, 4))
+    parts += flora.leafy(blobs, rng, facets=44, tufts=30, size=height * 0.13, droop=0.25, res=height * 0.022)
     m = merge(*parts)
-    m = m.paint(lambda n, c: (C.LEAF_LIGHT if n[1] > 0.6 else (C.LEAF_DARK if n[1] < -0.4 else None)) if c[1] > height * 0.6 and m is not None else None)
-    m.c[(m.c != C.BARK) & (m.c != C.LEAF) & (m.c != C.LEAF_LIGHT) & (m.c != C.LEAF_DARK)] = C.BARK
     return m.rot("y", rng.uniform(0, 360)), {"shape": "cylinder", "radius": 0.16, "height": height}
 
 
@@ -265,32 +255,23 @@ def dead_tree(rng, height=3.0):
     {"seed": 780, "height": 3.5, "snow": False, "suffix": "a"}, {"seed": 781, "height": 4.8, "snow": True, "suffix": "snowy"},
 ], name="Felsnadel")
 def rock_spire(rng, height=4.0, snow=False):
-    parts = []
-    for k in range(3):
-        h = height * (1 if k == 0 else rng.uniform(0.4, 0.6))
-        r = h * 0.28
-        c = lathe([(r, 0), (r * 0.75, h * 0.35), (r * 0.42, h * 0.7), (0, h)], 6, C.STONE).jitter(rng, r * 0.14)
-        a = rng.uniform(0, 2 * math.pi); d = 0 if k == 0 else height * 0.22
-        parts.append(c.rot("y", rng.uniform(0, 60)).move(math.cos(a) * d, -0.1, math.sin(a) * d))
-    m = merge(*parts)
-    def col(n, c):
-        if snow and c[1] > height * 0.68 and n[1] > -0.2:
-            return C.SNOW
-        if n[1] > 0.55:
-            return C.STONE_LIGHT
-        return C.STONE_DARK if (n[0] + n[2]) < -0.4 else C.STONE
-    return m.paint(col), "aabb"
+    parts = [flora.spire(rng, height, height * 0.2, 26, snow=0.55 if snow else None).move(y=-0.1)]
+    a0 = rng.uniform(0, 6.28)
+    for k in range(2):
+        h = height * rng.uniform(0.38, 0.55); a = a0 + k * rng.uniform(1.8, 2.6); d = height * 0.22
+        parts.append(flora.spire(rng, h, h * 0.24, 14, snow=0.7 if snow else None).move(math.cos(a) * d, -0.1, math.sin(a) * d))
+    for k in range(4):
+        a = rng.uniform(0, 6.28); d = height * rng.uniform(0.26, 0.34)
+        parts.append(_stone(rng, rng.uniform(0.18, 0.34), moss=False).move(math.cos(a) * d, 0, math.sin(a) * d))
+    return merge(*parts), "aabb"
 
 
 @asset("scree", "biome", ["rock", "mountain", "stone"], [{"seed": 790, "suffix": ""}], name="Geröll")
 def scree(rng):
     parts = []
-    for _ in range(int(rng.integers(9, 14))):
-        r = rng.uniform(0.07, 0.17)
-        st = icosphere(r, 0).jitter(rng, r * 0.25).scale(1, rng.uniform(0.5, 0.8), 1)
+    for _ in range(int(rng.integers(8, 11))):
         a = rng.uniform(0, 2 * math.pi); d = math.sqrt(rng.uniform(0, 1)) * 0.6
-        st = st.paint(lambda n, c: C.STONE_LIGHT if n[1] > 0.6 else C.STONE)
-        parts.append(st.ground(sink=r * 0.2).move(math.cos(a) * d, 0, math.sin(a) * d))
+        parts.append(_stone(rng, rng.uniform(0.14, 0.32), rng.uniform(0.55, 0.8), moss=False).move(math.cos(a) * d, 0, math.sin(a) * d))
     return merge(*parts), None
 
 
@@ -311,11 +292,15 @@ def basalt(rng):
 @asset("lava_rock", "biome", ["rock", "volcanic", "lava", "light"], [{"seed": 810, "suffix": "a"}, {"seed": 811, "suffix": "b"}],
        name="Lavafels")
 def lava_rock(rng):
-    r = rng.uniform(0.45, 0.6)
-    m = icosphere(r, 1).scale(1, rng.uniform(0.55, 0.75), 1).jitter(rng, r * 0.18)
-    m = m.paint(lambda n, c: C.LAVA if math.sin(c[0] * 17 + c[2] * 11) * math.cos(c[1] * 13 - c[0] * 5) > 0.55
-                else (C.STONE_DARK if n[1] < 0.5 else C.STONE))
-    return m.ground(sink=r * 0.1), "aabb"
+    """Dark boulder over a glowing core that shows in the gaps between the plates."""
+    r = rng.uniform(0.95, 1.2)
+    parts = [_stone(rng, r * 0.86, 0.7, moss=False).color(C.LAVA)]
+    for k in range(6):
+        a = 2 * math.pi * k / 6 + rng.uniform(-0.2, 0.2); d = r * 0.27
+        s_ = flora.stone(rng, r * rng.uniform(0.4, 0.52), 0.95, 10, False, (C.STONE, C.STONE_DARK, C.STONE_DARK))
+        parts.append(s_.move(math.cos(a) * d, r * (0.02 if k % 2 else 0.16), math.sin(a) * d))
+    parts.append(flora.stone(rng, r * 0.42, 0.7, 10, False, (C.STONE, C.STONE_DARK, C.STONE_DARK)).move(0, r * 0.36, 0))
+    return merge(*parts).ground(sink=r * 0.05), "aabb"
 
 
 # ----------------------------------------------------------------------- snow
@@ -335,27 +320,9 @@ def ice_crystals(rng):
     {"seed": 830, "height": 3.6, "tiers": 3, "suffix": "small"}, {"seed": 831, "height": 5.2, "tiers": 4, "suffix": "tall"},
 ], name="Verschneite Kiefer")
 def pine_snowy(rng, height=4.5, tiers=4):
-    trunk_h = height * 0.2
-    parts = _trunk(rng, 0.15, 0.06, height * 0.8, roots=3)
-    crown = height - trunk_h
-    tiers += 1
-    for i in range(tiers):
-        t = i / max(tiers - 1, 1)
-        r = (height * 0.29 + (height * 0.1 - height * 0.29) * t ** 0.9) * rng.uniform(0.93, 1.07)
-        th = crown / tiers * 1.55
-        y = trunk_h + t * (crown - th * 0.9)
-        rot = rng.uniform(0, 360)
-        sk = _skirt(rng, r, th, r * 0.28, 7 if r > 0.6 else 6, C.LEAF_DARK, C.LEAF_DARK)
-        nrm = sk.face_normals()
-        top = nrm[:, 1] > 0.2
-        k = rng.uniform(0.62, 0.78)
-        cap = sk.copy(); cap.f = cap.f[top]; cap.c = np.full(top.sum(), C.SNOW)
-        cap.v = (cap.v - (0, th, 0)) * k + (0, th + 0.03, 0)
-        parts += [sk.rot("y", rot).move(y=y), cap.rot("y", rot).move(y=y)]
-    parts.append(lathe([(0.05, 0), (0.0, height * 0.09)], 4, C.SNOW).move(0, height * 0.97, 0))
-    parts += [icosphere(0.08, 0, C.SNOW).scale(1.4, 0.35, 1.4).move(math.cos(a) * 0.35, 0.02, math.sin(a) * 0.35) for a in (0.5, 2.6, 4.4)]
-    return merge(*parts), {"shape": "cylinder", "radius": 0.16, "height": height}
-
+    m = _conifer(rng, height, tiers + 1, snow=True)
+    drifts = [icosphere(0.08, 0, C.SNOW).scale(1.4, 0.35, 1.4).move(math.cos(a) * 0.35, 0.02, math.sin(a) * 0.35) for a in (0.5, 2.6, 4.4)]
+    return merge(m, *drifts), {"shape": "cylinder", "radius": 0.16, "height": height}
 
 
 # ---------------------------------------------------------------------- ocean

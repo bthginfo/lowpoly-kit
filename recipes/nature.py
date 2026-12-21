@@ -10,6 +10,7 @@ import numpy as np
 from lpk.geo import Mesh, merge, cylinder, icosphere, lathe
 from lpk.palette import C
 from lpk.recipe import asset, lerp
+from lpk import flora
 
 
 # ------------------------------------------------------------------ helpers
@@ -126,35 +127,9 @@ def _crown(rng, blobs, tones=(C.LEAF_LIGHT, C.LEAF, C.LEAF_DARK)):
 
 
 def _stone(rng, size, flat=0.75, cuts=None, moss=True):
-    """A stone as a box cut by random planes: few, large, clean facets."""
-    from scipy.spatial import HalfspaceIntersection, ConvexHull
-    a, b, c = size / 2, size / 2 * flat, size / 2 * rng.uniform(0.75, 1.0)
-    H = [[1, 0, 0, -a], [-1, 0, 0, -a], [0, 1, 0, -b], [0, -1, 0, -b], [0, 0, 1, -c], [0, 0, -1, -c]]
-    for _ in range(cuts or int(rng.integers(13, 19))):
-        n = rng.normal(size=3); n /= np.linalg.norm(n)
-        supp = abs(n[0]) * a + abs(n[1]) * b + abs(n[2]) * c
-        H.append([n[0], n[1], n[2], -supp * rng.uniform(0.5, 0.78)])
-    hs = HalfspaceIntersection(np.array(H, float), np.zeros(3))
-    V = hs.intersections
-    hull = ConvexHull(V)
-    F = hull.simplices.copy()
-    t = V[F]
-    nrm = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
-    bad = np.einsum("ij,ij->i", nrm, t.mean(1)) < 0
-    F[bad] = F[bad][:, ::-1]
-    m = Mesh(V, F, np.full(len(F), C.STONE))
-    m = m.rot("y", rng.uniform(0, 360))
-    n = m.face_normals()
-    lo, hi = m.v[:, 1].min(), m.v[:, 1].max()
-    cen = m.v[m.f].mean(1)
-    cc = np.where(n[:, 1] > 0.45, C.STONE_LIGHT, np.where(n[:, 1] < -0.25, C.STONE_DARK, C.STONE))
-    # side faces alternate a little so facets read separately
-    plane_id = np.round(n * 4).astype(int) @ np.array((17, 5, 3))
-    cc = np.where((n[:, 1] <= 0.45) & (n[:, 1] >= -0.25) & (plane_id % 3 == 0), C.STONE_DARK, cc)
-    if moss and size >= 0.5:
-        cc = np.where((n[:, 1] > 0.78) & ((cen[:, 1] - lo) > (hi - lo) * 0.55), C.CLIFF_MOSS, cc)
-    m.c = cc
-    return m.ground(sink=size * 0.06)
+    """A carved boulder, see lpk/flora.py. Small ones get fewer planes."""
+    k = 9 if size < 0.3 else 14 if size < 0.8 else 20
+    return flora.stone(rng, size, flat, k, moss).rot("y", rng.uniform(0, 360))
 
 
 # ------------------------------------------------------------------ trees
@@ -164,22 +139,26 @@ def _stone(rng, size, flat=0.75, cuts=None, moss=True):
     {"seed": 3, "height": 6.0, "tiers": 6, "suffix": "tall"},
 ])
 def pine(rng, height=4.5, tiers=4):
-    trunk_h = height * 0.2
-    parts = _trunk(rng, 0.15, 0.06, height * 0.8, roots=3)
+    return _conifer(rng, height, tiers), {"shape": "cylinder", "radius": 0.16, "height": height}
+
+
+def _conifer(rng, height, tiers, tones=(C.LEAF, C.LEAF_DARK, C.LEAF_DARK), snow=False):
+    """Tiers of heavy pointed boughs around a dark core, a pointed top."""
+    trunk_h = height * 0.17
+    parts = _trunk(rng, 0.17, 0.08, height * 0.7, roots=3)
     crown = height - trunk_h
     for i in range(tiers):
         t = i / max(tiers - 1, 1)
-        r = lerp(height * 0.29, height * 0.1, t ** 0.9) * rng.uniform(0.93, 1.07)
-        th = crown / tiers * 1.55
-        y = trunk_h + t * (crown - th * 0.9)
-        sk = _skirt(rng, r, th, r * 0.28, 7 if r > 0.6 else 6, C.LEAF_DARK, C.BARK if i == 0 else C.LEAF_DARK)
-        parts.append(sk.rot("y", rng.uniform(0, 360)).move(rng.uniform(-0.03, 0.03), y, rng.uniform(-0.03, 0.03)))
-    parts.append(lathe([(0.05, 0), (0.0, height * 0.09)], 4, C.LEAF_DARK).move(0, height * 0.97, 0))
-    # a few cones hanging under the lowest tier
-    for _ in range(3):
-        a = rng.uniform(0, 2 * math.pi); d = height * rng.uniform(0.1, 0.18)
-        parts.append(icosphere(0.045, 0, C.WOOD).scale(1, 1.6, 1).move(math.cos(a) * d, trunk_h + 0.05, math.sin(a) * d))
-    return merge(*parts), {"shape": "cylinder", "radius": 0.16, "height": height}
+        r = lerp(height * 0.27, height * 0.1, t ** 0.95) * rng.uniform(0.95, 1.05)
+        th = crown / tiers * 1.5
+        y = trunk_h + t * (crown - th * 1.12)
+        n = 7 if r > 0.6 else 6 if r > 0.42 else 5
+        ph = rng.uniform(0, 6.28)
+        parts.append(lathe([(0, 0.0), (r * 0.6, th * 0.12), (r * 0.12, th)], n, C.LEAF_DARK, phase=ph).move(0, y, 0))
+        parts += flora.needles(y, r, th, n, rng, tones, phase=ph, snow=snow)
+    top = trunk_h + crown
+    parts.append(lathe([(0.0, 0), (height * 0.035, height * 0.03), (0.0, height * 0.12)], 4, C.SNOW if snow else tones[0]).move(0, top - height * 0.05, 0))
+    return merge(*parts)
 
 
 @asset("oak", "nature", ["tree", "deciduous"], [
@@ -189,18 +168,18 @@ def pine(rng, height=4.5, tiers=4):
 ])
 def oak(rng, height=4.4):
     trunk_h = height * 0.45
-    parts = _trunk(rng, 0.25, 0.16, trunk_h, roots=4, n=8)
-    cy = height * 0.66
-    R = height * 0.3
-    blobs = [((rng.uniform(-0.08, 0.08), cy + R * 0.35, rng.uniform(-0.08, 0.08)), R * 1.05, 0.86)]
-    nb = int(rng.integers(3, 5))
+    parts = _trunk(rng, 0.27, 0.17, trunk_h, roots=4, n=7)
+    cy = height * 0.68
+    R = height * 0.29
+    blobs = [((rng.uniform(-0.08, 0.08), cy + R * 0.3, rng.uniform(-0.08, 0.08)), R, 0.84)]
+    nb = int(rng.integers(3, 5)); a0 = rng.uniform(0, 6.28)
     for k in range(nb):
-        a = 2 * math.pi * (k + rng.uniform(-0.2, 0.2)) / nb
+        a = a0 + 2 * math.pi * (k + rng.uniform(-0.2, 0.2)) / nb
         d = R * rng.uniform(0.75, 0.95)
         end = np.array((math.cos(a) * d, cy - R * rng.uniform(0.1, 0.35), math.sin(a) * d))
-        parts.append(_limb((0, trunk_h * 0.92, 0), end * (0.8, 1, 0.8) + (0, -R * 0.1, 0), 0.1, 0.05, C.BARK, 5))
-        blobs.append((tuple(end), R * rng.uniform(0.5, 0.65), 0.78))
-    parts += _crown(rng, blobs)
+        parts.append(_limb((0, trunk_h * 0.9, 0), end * (0.8, 1, 0.8) + (0, -R * 0.1, 0), 0.11, 0.055, C.BARK, 5))
+        blobs.append((tuple(end), R * rng.uniform(0.55, 0.68), 0.78))
+    parts += flora.leafy(blobs, rng, facets=44, tufts=26, size=R * 0.55)
     m = merge(*parts)
     return m.ground(), {"shape": "cylinder", "radius": 0.24, "height": height}
 
@@ -283,12 +262,12 @@ def rock_cluster(rng):
     {"seed": 12, "suffix": "a"}, {"seed": 13, "suffix": "b"}, {"seed": 14, "suffix": "c"},
 ])
 def bush(rng):
-    blobs = [((0, 0.42, 0), 0.46, 0.8)]
+    blobs = [((0, 0.42, 0), 0.44, 0.82)]
     for k in range(int(rng.integers(2, 4))):
         a = 2 * math.pi * (k + rng.uniform(-0.2, 0.2)) / 3; d = rng.uniform(0.28, 0.4)
-        r = rng.uniform(0.26, 0.34)
+        r = rng.uniform(0.27, 0.34)
         blobs.append(((math.cos(a) * d, r * 0.75, math.sin(a) * d), r, 0.82))
-    m = merge(*_crown(rng, blobs))
+    m = merge(*flora.leafy(blobs, rng, facets=30, tufts=20, size=0.25))
     deco = []
     kind = rng.integers(0, 3)                         # 0: berries, 1: white blossoms, 2: plain with twigs
     cen = m.v[m.f].mean(1); nrm = m.face_normals()
@@ -310,21 +289,14 @@ def bush(rng):
     {"seed": 15, "suffix": "a"}, {"seed": 16, "suffix": "b"},
 ])
 def grass(rng):
+    """A tuft of thick, bent blades."""
     parts = []
-    for _ in range(int(rng.integers(12, 17))):
-        h = rng.uniform(0.2, 0.48)
-        lean = rng.uniform(-30, 30)
-        col = C.GRASS if rng.random() < 0.7 else (C.LEAF_LIGHT if rng.random() < 0.6 else C.LEAF)
-        low = cylinder(0.03, 0.018, h * 0.55, 3, col)
-        up = cylinder(0.018, 0, h * 0.5, 3, col).rot("x", lean * 0.8).move(0, h * 0.52, 0)
-        blade = merge(low, up).rot("x", lean * 0.4).rot("z", rng.uniform(-15, 15))
-        a = rng.uniform(0, 2 * math.pi); d = rng.uniform(0, 0.16)
-        parts.append(blade.rot("y", rng.uniform(0, 360)).move(math.cos(a) * d, 0, math.sin(a) * d))
-    for _ in range(int(rng.integers(1, 3))):          # seed heads
-        h = rng.uniform(0.45, 0.6); a = rng.uniform(0, 2 * math.pi); d = rng.uniform(0, 0.1)
-        x, z = math.cos(a) * d, math.sin(a) * d
-        parts.append(_limb((x, 0, z), (x * 1.6, h, z * 1.6), 0.008, 0.006, C.GRASS, 3))
-        parts.append(icosphere(0.022, 0, C.CREAM).scale(1, 2.2, 1).move(x * 1.6, h + 0.03, z * 1.6))
+    n = int(rng.integers(8, 11))
+    for k in range(n):
+        h = rng.uniform(0.24, 0.46); a = 2 * math.pi * k / n + rng.uniform(-0.3, 0.3); d = rng.uniform(0.01, 0.07); out = rng.uniform(0.08, 0.2)
+        u = np.array((math.cos(a), 0, math.sin(a)))
+        tones = (C.LEAF_LIGHT, C.GRASS, C.LEAF) if k % 3 else (C.GRASS, C.LEAF, C.LEAF_DARK)
+        parts.append(flora.shard([u * d, u * (d + out * 0.35) + (0, h * 0.6, 0), u * (d + out) + (0, h, 0)], 0.034, 0.018, u + (0, 0.35, 0), tones, cuts=(0.0, 0.5), belly=0.3))
     return merge(*parts), None
 
 

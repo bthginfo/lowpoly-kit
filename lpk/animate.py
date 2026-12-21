@@ -179,8 +179,8 @@ def overlay_joints(src, src_fj, ov):
 
 # ------------------------------------------------------------------ entry
 SWAY = {  # asset id -> (crown height as fraction of model height or absolute "m", amplitude, sectors, base amplitude)
-    "pine": (0.25, 1.2, 6, 0), "pine_snowy": (0.25, 1.0, 6, 0), "oak": (0.42, 1.6, 7, 0), "acacia": (0.5, 1.3, 6, 0),
-    "palm": (0.9, 2.6, 10, 0.8), "bush": (0.0, 2.5, 5, 0), "dead_tree": (0.45, 1.6, 5, 0),
+    "pine": (0.14, 1.2, 1, 0), "pine_snowy": (0.14, 1.0, 1, 0), "oak": (0.42, 1.8, 1, 0), "acacia": (0.5, 1.4, 1, 0),
+    "palm": (0.9, 2.6, 10, 0.8), "bush": (0.0, 2.2, 1, 0), "dead_tree": (0.45, 1.6, 5, 0),
     "grass": (0.0, 5.0, 4, 3.0), "flowers": (0.0, 5.0, 5, 3.0), "fern": (0.0, 4.0, 6, 1.5), "reeds": (0.0, 5.0, 4, 3.0),
     "kelp": (0.0, 7.0, 5, 4.0), "ivy": None,
 }

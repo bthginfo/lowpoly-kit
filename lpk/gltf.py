@@ -138,7 +138,7 @@ def _soft_normals(mesh, crease=52.0):
     return out
 
 
-def write_glb(path, parts, name, extras, colorway="summer", rig=None, finish=True):
+def write_glb(path, parts, name, extras, colorway="summer", rig=None, finish=True, edges=None):
     """parts: Mesh, or list of (Mesh, "palette" | "water" | ...). Returns triangle count.
 
     rig (optional): {"joints": [{"name", "parent" (index or -1), "head" (x, y, z)}],
@@ -151,15 +151,34 @@ def write_glb(path, parts, name, extras, colorway="summer", rig=None, finish=Tru
     they get a clip "ambient" that animates the waves."""
     if not isinstance(parts, list):
         parts = [(parts, "palette")]
+    if edges is not None:                                # soft carved edges, see lpk/bevel.py; edges = {"tile": bool, "budget": x}
+        from . import bevel as bv
+        allv = np.concatenate([m.v[np.unique(m.f)] for m, k in parts if len(m.f) and k not in ("snow", "leaves")])
+        w = edges.get("width") or bv.width(float((allv.max(0) - allv.min(0)).max()))
+        rig = dict(rig) if rig else None
+        pj = list((rig or {}).get("part_joints") or [(rig or {}).get("face_joint")] + [None] * (len(parts) - 1))
+        pj += [None] * (len(parts) - len(pj))
+        parts, nr, hl = list(parts), [None] * len(parts), [None] * len(parts)
+        for i, (m, k) in enumerate(parts):
+            r = bv.bevel(m, w, edges.get("tile", False), edges.get("budget", 1.3), edges.get("sharp", 30.0)) if k in ("palette", "fringe", "detail") else None
+            if r:
+                parts[i] = (r[0], k); nr[i], hl[i] = r[2], r[3]
+                if pj[i] is not None:
+                    pj[i] = np.asarray(pj[i])[r[1]]
+        if rig:
+            rig["part_joints"] = pj
+        nrm_edges, hl_edges = nr, hl
+    else:
+        nrm_edges, hl_edges = [None] * len(parts), [None] * len(parts)
     pj_in = None
     if rig:
         pj_in = rig.get("part_joints") or [rig.get("face_joint")] + [None] * (len(parts) - 1)
     skin_in = (rig or {}).get("part_skin") or [None] * len(parts)
     soft_in = (rig or {}).get("part_soft") or [0] * len(parts)
     tex_in = (rig or {}).get("part_tex") or [0] * len(parts)
-    nrm_in = (rig or {}).get("part_normals") or [None] * len(parts)      # per corner, (faces, 3, 3)
+    nrm_in = (rig or {}).get("part_normals") or nrm_edges      # per corner, (faces, 3, 3)
     painter = (rig or {}).get("paint")                                    # see clay.Figure.paint
-    clean, cjoints, csoft, ctex, cnrm = [], [], [], [], []
+    clean, cjoints, csoft, ctex, cnrm, chl = [], [], [], [], [], []
     for pi, (m, k) in enumerate(parts):
         fj = None
         if len(m.f):
@@ -177,6 +196,7 @@ def write_glb(path, parts, name, extras, colorway="summer", rig=None, finish=Tru
         if len(m.f):
             clean.append((m, k)); cjoints.append(fj); csoft.append(soft_in[pi] if pi < len(soft_in) else 0)
             ctex.append(tex_in[pi] if pi < len(tex_in) else 0)
+            chl.append(hl_edges[pi][keep] if hl_edges[pi] is not None else None)
             cnrm.append((np.asarray(nrm_in[pi])[keep], pi) if nrm_in[pi] is not None else None)
     parts = clean
     kinds = []
@@ -281,6 +301,9 @@ def write_glb(path, parts, name, extras, colorway="summer", rig=None, finish=Tru
                 rgb = rgb * _paint(mesh, csoft[pi_])
             elif finish and kind in ("palette", "detail"):
                 rgb = rgb * _finish(mesh)
+            if edges is not None:        # painted edge light: chamfers full value, planes a touch below
+                h_ = chl[pi_].reshape(-1, 1) if chl[pi_] is not None else 0.0
+                rgb = np.minimum(rgb * (0.93 + 0.17 * h_), 1.0)
             rgb = rgb ** 2.2                                              # vertex colours are linear
             col = np.empty((n, 4), np.uint8)
             col[:, :3] = np.clip(np.round(rgb * 255), 0, 255).astype(np.uint8)
