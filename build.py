@@ -26,6 +26,9 @@ EDGES = {"nature": {"sharp": 24}, "camp": {}, "biome": {"sharp": 24}, "building"
          "debris": {}, "landmark": {"budget": 2.4}, "room": {"tile": True, "budget": 1.0}, "furniture": {"budget": 1.6}, "dungeon": {"budget": 1.6}}
 
 
+TERRAIN_PROPS = {"bridge": {"budget": 1.6, "width": 0.014}, "stepping_stones": {}, "lilypads": {"width": 0.006}, "reeds": {"width": 0.004}}
+
+
 def seasonal(r, var, parts):
     """Snow caps (winter) and fallen leaves (autumn) as extra primitives."""
     aid = r["id"]
@@ -86,7 +89,7 @@ def build_one(job):
         extra = {**extra, "rig": info}
         extras["rig"] = info
     tris, order, _ = gltf.write_glb(OUT / "models" / f"{vid}.glb", parts, vid, extras, rig=rig,
-                                    finish=r["kit"] not in ("terrain", "fx"), edges=(dict(EDGES[r["kit"]], strict=r["id"].startswith("roof_")) if r["kit"] in EDGES else None) if not (rig or {}).get("part_skin") else None)
+                                    finish=r["kit"] not in ("terrain", "fx"), edges=(dict(EDGES[r["kit"]], strict=r["id"].startswith("roof_")) if r["kit"] in EDGES else TERRAIN_PROPS.get(r["id"])) if not (rig or {}).get("part_skin") else None)
     if (rig or has_water) and order != extra["rig"]["clip_order"]:
         raise RuntimeError(f"{vid}: clip order {order} != {extra['rig']['clip_order']}")
     return {

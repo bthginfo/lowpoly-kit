@@ -170,6 +170,18 @@ def write_glb(path, parts, name, extras, colorway="summer", rig=None, finish=Tru
         nrm_edges, hl_edges = nr, hl
     else:
         nrm_edges, hl_edges = [None] * len(parts), [None] * len(parts)
+    if any(k == "carved" for _, k in parts):             # hewn stones and turf on otherwise plain terrain tiles
+        from . import bevel as bv
+        parts, nrm_edges, hl_edges = list(parts), list(nrm_edges), list(hl_edges)
+        for i, (m, k) in enumerate(parts):
+            if k == "carved":
+                r = bv.bevel(m, 0.022, budget=1.2)
+                parts[i] = (r[0], "palette") if r else (m, "palette")
+                if r:
+                    nrm_edges[i], hl_edges[i] = r[2], r[3]
+        join = True
+    else:
+        join = False
     pj_in = None
     if rig:
         pj_in = rig.get("part_joints") or [rig.get("face_joint")] + [None] * (len(parts) - 1)
@@ -312,7 +324,7 @@ def write_glb(path, parts, name, extras, colorway="summer", rig=None, finish=Tru
                 rgb = rgb * _paint(mesh, csoft[pi_])
             elif finish and kind in ("palette", "detail"):
                 rgb = rgb * _finish(mesh)
-            if edges is not None:        # painted edge light: chamfers full value, planes a touch below
+            if edges is not None or chl[pi_] is not None:        # painted edge light: chamfers full value, planes a touch below
                 h_ = chl[pi_].reshape(-1, 1) if chl[pi_] is not None else 0.0
                 rgb = np.minimum(rgb * (0.93 + 0.17 * h_), 1.0)
             rgb = rgb ** 2.2                                              # vertex colours are linear
@@ -341,6 +353,8 @@ def write_glb(path, parts, name, extras, colorway="summer", rig=None, finish=Tru
                 at["WEIGHTS_0"] = wgt
             if hero is not None and painter:  # all painted pieces of a figure in one draw call
                 merged.append(at)
+            elif join and kind == "palette":
+                merged.append(at)
             else:
                 prim = emit(at, kinds.index(kind)); solid_prims.append(prim)
                 if hero is not None:
@@ -348,7 +362,9 @@ def write_glb(path, parts, name, extras, colorway="summer", rig=None, finish=Tru
         tris_total += len(mesh.f)
     if merged:
         prim = emit({k: np.concatenate([a[k] for a in merged]) for k in merged[0]}, 0)
-        solid_prims.append(prim); hero_prims.append((prim, 0))
+        solid_prims.append(prim)
+        if not join:
+            hero_prims.append((prim, 0))
 
     images = [{"bufferView": add_view(palette.png(colorway)), "mimeType": "image/png", "name": "palette"}]
     textures = [{"sampler": 0, "source": 0}]

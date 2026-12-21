@@ -18,6 +18,8 @@ CONVENTIONS = {
 
 def _tile(res, mask_meta):
     parts = [(res["top"] + res["rest"], "palette")]
+    if "carved" in res and len(res["carved"].f):
+        parts.append((res["carved"], "carved"))
     if "fringe" in res and len(res["fringe"].f):
         parts.append((res["fringe"], "fringe"))
     if "water" in res and len(res["water"].f):

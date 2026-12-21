@@ -117,7 +117,7 @@ PEOPLE = {
     "citizen": ("Passant", "modern", "resident", WORLD, dict(shirt=C.ACCENT, pants=C.TRIM, shoes=C.FLOWER_WHITE, wear=[("jacket", C.TRIM_DARK), ("phone",)]), None),
     "citizen_f": ("Passantin", "modern", "resident", WORLD, dict(female=True, hair_style="long", shirt=C.RED, pants=C.ACCENT_DARK, shoes=C.TRIM_DARK, wear=[("backpack", C.FLOWER_YELLOW)]), None),
     "worker": ("Bauarbeiter", "modern", "worker", WORLD, dict(bulk=1.15, shirt=C.CLOTH, pants=C.ACCENT_DARK, boots=C.SOIL, gloves=C.SOIL, wear=[("hivis",), ("helmet_work",), ("hammer",)]), None),
-    "police": ("Polizistin", "modern", "guard", WORLD, dict(female=True, hair_style="pony", shirt=C.ACCENT_DARK, pants=C.TRIM_DARK, shoes=C.TRIM_DARK, wear=[("cap", C.TRIM_DARK), ("vest", C.TRIM_DARK)]), None),
+    "police": ("Polizistin", "modern", "guard", WORLD, dict(female=True, hair_style="pony", shirt="#8fb0d0", pants="#2b3a5a", shoes=C.TRIM_DARK, wear=[("cap", "#2b3a5a"), ("vest", "#34466b")]), None),
     # ---- Tropen
     "fisher": ("Fischer", "tropical", "worker", TROP, dict(shirt=C.FLOWER_WHITE, pants=C.ACCENT, long_sleeve=False, shoe_kind="sandal", shoes=C.WOOD, trousers="knee", wear=[("straw_hat", C.ACCENT), ("fishing_rod",)]), None),
     "islander": ("Inselbewohnerin", "tropical", "resident", TROP, dict(female=True, hair_style="long", shirt=C.RED, long_sleeve=False, shoe_kind="bare", wear=[("skirt", C.REED, 0.6), ("headband", C.FLOWER_YELLOW), ("basket",)]), None),

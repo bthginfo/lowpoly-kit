@@ -682,7 +682,7 @@ async function layoutGrid() {
   const cols = Math.max(3, Math.ceil(Math.sqrt(list.length * 1.6))), rows = Math.ceil(list.length / cols);
   objs.forEach((m, i) => {
     const c = i % cols, r = Math.floor(i / cols);
-    m.position.set((c - (cols - 1) / 2) * cell, 0, (r - (rows - 1) / 2) * cell); m.rotation.set(0, -0.35, 0);
+    m.position.set((c - (cols - 1) / 2) * cell, /^(ground|path|water|cliff|fringe|ramp)/.test(list[i].id) ? Math.min(3.1, -list[i].bounds.min[1] - 0.6) : 0.004, (r - (rows - 1) / 2) * cell); m.rotation.set(0, -0.35, 0);
   });
   const span = Math.max(cols, rows) * cell;
   camera.position.set(0, span * 0.62, span * 0.75); controls.target.set(0, 0.5, span * 0.03);

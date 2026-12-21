@@ -84,7 +84,7 @@ def _rock_face(x0, x1, y0, y1, z, rng, colors, depth=0.12, n=None):
 # =================================================================== walls
 def _wall_cozy(kind, ops, rng):
     p = []
-    p += panel(ops, 1.0, H, C.WALL, z0=F, z1=F + 0.05, x0=X0, x1=X1)
+    p += panel(ops, 1.0, H - 0.012, C.WALL, z0=F, z1=F + 0.05, x0=X0, x1=X1)
     for a, b in free_spans([o for o in ops if o[2] < 1.0], X0, X1):            # wainscot
         p.append(slab(a, b, 0, 1.0, F - 0.03, F + 0.05, C.TRIM))
         for xx in np.arange(a + 0.2, b - 0.05, 0.2):
@@ -146,7 +146,7 @@ def _ashlar(p, ops, rng, y0, y1, colors, rows=0.36, z=F, lmin=0.35, lmax=0.7, de
 
 
 def _wall_hall(kind, ops, rng):
-    p = panel(ops, 0, H, C.WALL_DARK, z0=F, z1=F + 0.05, x0=X0, x1=X1)
+    p = panel(ops, 0, H - 0.012, C.WALL_DARK, z0=F, z1=F + 0.05, x0=X0, x1=X1)
     _ashlar(p, ops, rng, 0.35, H - 0.2, [C.WALL, C.WALL, C.TRIM])
     p.append(slab(X0, X1, 0, 0.35, F - 0.06, F, C.PLINTH))
     p.append(slab(X0, X1, H - 0.2, H, F - 0.08, F, C.TRIM))
@@ -171,7 +171,7 @@ def _wall_hall(kind, ops, rng):
 
 
 def _wall_riad(kind, ops, rng):
-    p = panel(ops, 1.15, H, C.WALL, z0=F, z1=F + 0.05, x0=X0, x1=X1)
+    p = panel(ops, 1.15, H - 0.012, C.WALL, z0=F, z1=F + 0.05, x0=X0, x1=X1)
     for a, b in free_spans([o for o in ops if o[2] < 1.15], X0, X1):           # zellige wainscot
         p.append(slab(a, b, 0, 1.15, F - 0.02, F + 0.05, C.CREAM))
         cols = (C.ACCENT, C.CREAM, C.ACCENT_DARK, C.CREAM, C.CLOTH, C.CREAM)
@@ -209,7 +209,7 @@ def _wall_riad(kind, ops, rng):
 
 
 def _wall_washitsu(kind, ops, rng):
-    p = panel(ops, 0, H, C.WALL, z0=F, z1=F + 0.05, x0=X0, x1=X1)
+    p = panel(ops, 0, H - 0.012, C.WALL, z0=F, z1=F + 0.05, x0=X0, x1=X1)
     p.append(slab(X0, X1, 0, 0.08, F - 0.03, F, C.TRIM_DARK))
     for a, b in free_spans([o for o in ops if o[2] < 2.1 < o[3] + 0.2], X0, X1):     # nageshi rail
         p.append(slab(a, b, 2.1, 2.2, F - 0.05, F, C.TRIM))
@@ -251,7 +251,7 @@ def _wall_washitsu(kind, ops, rng):
 
 
 def _wall_loft(kind, ops, rng):
-    p = panel(ops, 0, H, C.WALL, z0=F, z1=F + 0.05, x0=X0, x1=X1)
+    p = panel(ops, 0, H - 0.012, C.WALL, z0=F, z1=F + 0.05, x0=X0, x1=X1)
     for a, b in free_spans([o for o in ops if o[2] < 0.1], X0, X1):
         p.append(slab(a, b, 0, 0.1, F - 0.02, F, C.WALL_DARK))                  # skirting
     if kind == "plain":
@@ -290,7 +290,7 @@ def _wall_loft(kind, ops, rng):
 
 
 def _wall_crypt(kind, ops, rng):
-    p = panel(ops, 0, H, C.WALL_DARK, z0=F, z1=F + 0.05, x0=X0, x1=X1)
+    p = panel(ops, 0, H - 0.012, C.WALL_DARK, z0=F, z1=F + 0.05, x0=X0, x1=X1)
     _ashlar(p, ops, rng, 0.0, H, [C.WALL, C.WALL, C.TRIM, C.WALL_DARK], rows=0.42, lmin=0.4, lmax=0.75, depth=(0.02, 0.06))
     for _ in range(int(rng.integers(1, 3))):                                   # cracks and moss
         x = rng.uniform(-0.6, 0.5)
@@ -340,7 +340,7 @@ def _top(o, x):
 
 
 def _wall_cave(kind, ops, rng):
-    p = panel(ops, 0, H, C.WALL_DARK, z0=F + 0.06, z1=F + 0.1, x0=X0, x1=X1)
+    p = panel(ops, 0, H - 0.012, C.WALL_DARK, z0=F + 0.06, z1=F + 0.1, x0=X0, x1=X1)
     cols = [C.WALL, C.WALL_DARK, C.TRIM, C.WALL]
     for a, b in free_spans(ops, X0 - 0.2, X1 + 0.2, margin=0.12):
         p += _rock_face(a, b, -0.1, H + 0.1, F, rng, cols)
@@ -374,7 +374,7 @@ def _wall_cave(kind, ops, rng):
 
 
 def _wall_sewer(kind, ops, rng):
-    p = panel(ops, 0, H, C.WALL_DARK, z0=F, z1=F + 0.05, x0=X0, x1=X1)
+    p = panel(ops, 0, H - 0.012, C.WALL_DARK, z0=F, z1=F + 0.05, x0=X0, x1=X1)
 
     def spans(ya, yb, m):
         block = [o for o in ops if o[2] - 0.02 < yb and opening_top(o) + 0.1 > ya]
@@ -471,7 +471,7 @@ def _glyphs(p, x0, x1, y0, y1, z, rng, color):
 
 
 def _wall_temple(kind, ops, rng):
-    p = panel(ops, 0, H, C.WALL_DARK, z0=F, z1=F + 0.05, x0=X0, x1=X1)
+    p = panel(ops, 0, H - 0.012, C.WALL_DARK, z0=F, z1=F + 0.05, x0=X0, x1=X1)
     _ashlar(p, ops, rng, 0.0, H - 0.4, [C.WALL, C.WALL, C.TRIM], rows=0.55, lmin=0.5, lmax=0.85, depth=(0.01, 0.03))
     for a, b in free_spans([o for o in ops if opening_top(o) > H - 0.4], X0, X1):    # painted frieze
         p.append(slab(a, b, H - 0.4, H, F - 0.03, F, C.TRIM))

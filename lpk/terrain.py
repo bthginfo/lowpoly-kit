@@ -22,6 +22,7 @@ from shapely.ops import unary_union
 
 from .geo import Mesh
 from .palette import C
+from . import crag
 
 TILE = 2.0
 LEVEL = 1.0
@@ -398,6 +399,20 @@ def path_region(mask, rng):
     return reg
 
 
+def _strewn(line, rng, n, size, h):
+    """A few half-buried stones along a line, clear of the tile borders."""
+    out, made = Mesh(), []
+    for _ in range(n * 6):
+        if len(made) == n:
+            break
+        p = line.interpolate(rng.uniform(0, 1), normalized=True); x, z = p.x + rng.uniform(-0.05, 0.05), p.y + rng.uniform(-0.05, 0.05)
+        r = rng.uniform(*size)
+        if max(abs(x), abs(z)) > 0.94 - r or any(math.dist((x, z), q) < 0.3 for q in made):
+            continue
+        made.append((x, z)); out = out + crag.pebble(rng, x, h(x, z), z, r)
+    return out
+
+
 def path_tile(mask, rng, seed=0.0):
     reg = path_region(mask, rng)
     gcol = ground_color(seed)
@@ -415,7 +430,8 @@ def path_tile(mask, rng, seed=0.0):
     sk = Mesh()
     for s in SIDES:
         sk = sk + skirt(side_points(ring, s), _outward(s), [(-SKIRT + 0.35, C.SOIL), (-SKIRT, C.SOIL_DARK)], color)
-    return {"top": top, "rest": sk, "path": reg}
+    deco = np.random.default_rng(int(seed * 1e6) + mask)
+    return {"top": top, "rest": sk, "path": reg, "carved": _strewn(reg.boundary, deco, 5, (0.05, 0.1), lambda x, z: 0.0)}
 
 
 # water: profile by distance d to land
@@ -519,7 +535,11 @@ def water_tile(mask8, rng, seed=0.0):
         wm, _ = surface([], lambda x, z: WATER_Y, lambda x, z: C.WATER, rng, ring=ring_w, jitter=0.0,
                         spacing=0.7, pinned=lambda x, z: True)
         water = water + wm
-    return {"top": top, "rest": sk, "water": water}
+    deco, stones = np.random.default_rng(int(seed * 1e6) + mask8), Mesh()
+    if land is not None:
+        line = land.buffer(D_WATERLINE + 0.12, quad_segs=8).boundary
+        stones = _strewn(line, deco, 5, (0.07, 0.15), lambda x, z: shore_h(dist(x, z)))
+    return {"top": top, "rest": sk, "water": water, "carved": stones}
 
 
 def _order_ring(poly, pts):
@@ -565,6 +585,7 @@ def rock_wall(cols, bottom, rng, seed):
             bulge = 0.02 + 0.12 * (0.5 + 0.5 * noise2(x * 2.1 + y * 1.7, z * 2.1 - y, seed + 7))
             bulge += rng.uniform(-0.03, 0.03)
             yy = y + (rng.uniform(-0.05, 0.05) * min(1, h / H) if j < k - 1 else 0)
+            bulge *= 0.2                                     # the hewn rocks stand in front of it (lpk/crag.py)
             V.append((bx + nx * bulge, yy, bz + nz * bulge))
     for ci in range(len(cols) - 1):
         ni = (cols[ci][3] + cols[ci + 1][3], cols[ci][4] + cols[ci + 1][4])
@@ -574,11 +595,7 @@ def rock_wall(cols, bottom, rng, seed):
             if j == 0:
                 col = C.GROUND
             else:
-                yc = (rel[j] + rel[j + 1]) / 2
-                nz_ = noise2(ci * 0.5 + yc + cols[ci][0], yc * 2.3 + cols[ci][2], seed + 11)
-                col = C.STONE_DARK if (j == k - 2 or nz_ > 0.45) else (C.STONE_LIGHT if nz_ < -0.6 else C.STONE)
-                if j == 1 and noise2(cols[ci][0] * 1.4, cols[ci][2] * 1.4, seed + 2) > 0.2:
-                    col = C.CLIFF_MOSS
+                col = C.STONE_DARK                            # shows only as the gaps between the rocks
             for tri in ((a, b, c), (a, c, d)):
                 P = [np.array(V[q]) for q in tri]
                 nrm = np.cross(P[1] - P[0], P[2] - P[0])
@@ -697,7 +714,9 @@ def cliff_tile(mask4, depth, rng, seed=0.0):
     rest = Mesh()
     for p in parts[1:]:
         rest = rest + p
-    return {"top": top, "rest": rest}
+    deco = np.random.default_rng(int(seed * 1e6) + depth)            # own stream: the tile itself stays as it was
+    walls = [crag.dress([(ring[i][0], 0.0, ring[i][1], ring[i][2], ring[i][3], "end" in ring[i]) for i in ch], -depth - 0.1, deco, LIP) for ch in chains]
+    return {"top": top, "rest": rest, "carved": sum(walls, Mesh())}
 
 
 # ----------------------------------------------------------------------- ramps
@@ -718,14 +737,15 @@ def ramp_tile(rng, with_path=False, seed=0.0):
 
     feats = lines_of(reg.boundary) if reg is not None else []
     top, ring = surface(feats, h, color, rng)
-    rest = Mesh()
+    rest, carved, deco = Mesh(), Mesh(), np.random.default_rng(int(seed * 1e6) + 77)
     for s in ("E", "W"):
         pts = side_points(ring, s)
         nx, _, nz = _outward(s)
         cols = [(p[0], p[1], p[2], nx, nz, abs(abs(p[2]) - 1) < 1e-7) for p in pts]
         rest = rest + rock_wall(cols, -0.1, rng, seed)
+        carved = carved + crag.dress(cols, -0.1, deco, LIP)
         flat = [(p[0], 0.0, p[2]) for p in pts]
         rest = rest + skirt(flat, _outward(s), [(-SKIRT + 0.35, C.SOIL), (-SKIRT, C.SOIL_DARK)], lambda x, z: C.SOIL)
     rest = rest + skirt(side_points(ring, "S"), _outward("S"), [(-SKIRT + 0.35, C.SOIL), (-SKIRT, C.SOIL_DARK)], color)
     rest = rest + skirt(side_points(ring, "N"), _outward("N"), [(0.0, C.STONE), (-SKIRT + 0.35, C.SOIL), (-SKIRT, C.SOIL_DARK)], color)
-    return {"top": top, "rest": rest}
+    return {"top": top, "rest": rest, "carved": carved}

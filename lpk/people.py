@@ -771,7 +771,7 @@ def hats(F):
         w.add(tube([(0, 1.24, -0.012), (0, 1.37, -0.02), (0.01, 1.49, -0.06), (0.03, 1.55, -0.15)], [0.155, 0.1, 0.055, 0.02]), "head"); w.cut(lambda P: P[:, 1] - 1.245)
         w.shards = False
     if "cap" in W:
-        col = hexa(W["cap"][1]); police = W["cap"][1] == C.TRIM_DARK
+        col = hexa(W["cap"][1]); police = W["cap"][1] == "#2b3a5a"
         c_ = F.piece("cap", col, 500, 0.007, facets=26, sym=True)
         c_.add(ell((0, 1.205, -0.014), (0.172, 0.125 if not police else 0.1, 0.172)), "head"); c_.cut(lambda P: P[:, 1] - 1.19, 0.006)
         G.add(drum((0, 1.176, -0.012), 0.168, 0.17, 0.03, 12, 1.03), "head", col=mix(col, "#000000", 0.25))

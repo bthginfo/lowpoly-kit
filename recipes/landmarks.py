@@ -730,7 +730,7 @@ def factory_chimney(rng):
     parts.append(fill(door, 1.05, 1.1, C.METAL)); parts += arch_band(door, 0.0, 0.16, 1.12, 0.07, C.TRIM, C.TRIM, 8)
     y0, H = 2.55, 11.0; R = lambda y: 0.9 - (y - y0) / H * 0.4
     parts.append(lathe([(R(y0), 0), (R(y0 + H), H)], 12, C.WALL).move(0, y0, 0))
-    parts += _ring_blocks(rng, R(y0) + 0.01, R(y0 + H) + 0.01, y0 + 0.05, y0 + H - 0.1, 34, 12, [C.WALL, C.WALL, C.WALL_DARK, C.TRIM], out=0.02, density=0.4, depth=0.08)
+    parts += _ring_blocks(rng, R(y0) + 0.01, R(y0 + H) + 0.01, y0 + 0.05, y0 + H - 0.1, 34, 12, [C.WALL, C.WALL, C.WALL, C.WALL_DARK], out=0.02, density=0.3, depth=0.08)
     for k in range(5):                                                       # light bands and iron hoops with bolts
         yy = 4.2 + k * 1.95; r = R(yy)
         parts.append(cylinder(r + 0.055, r + 0.05, 0.17, 12, C.TRIM if k % 2 == 0 else C.METAL).move(0, yy, 0))
